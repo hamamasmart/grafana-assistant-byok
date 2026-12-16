@@ -158,13 +158,17 @@ const getStyles = (theme: GrafanaTheme2) => ({
     '& pre code': { padding: 0, background: 'none', fontSize: theme.typography.bodySmall.fontSize },
     '& a': { color: theme.colors.text.link },
     '& table': { borderCollapse: 'collapse', minWidth: '100%', fontSize: theme.typography.bodySmall.fontSize },
-    // Cells stay on one line; wide tables scroll sideways in their wrapper.
+    // Prose in cells wraps (break-word never splits a word, so columns keep at
+    // least their longest word); headers and code stay on one line, and
+    // tables wider than that scroll sideways in their wrapper.
     '& th, & td': {
       border: `1px solid ${theme.colors.border.weak}`,
       padding: theme.spacing(0.5, 1),
       textAlign: 'start',
-      whiteSpace: 'nowrap',
+      verticalAlign: 'top',
     },
+    '& th, & td code': { whiteSpace: 'nowrap' },
+    '& td': { minWidth: '4em', maxWidth: '32em' },
     '& th': { background: theme.colors.background.secondary, fontWeight: theme.typography.fontWeightMedium },
     '& blockquote': {
       margin: theme.spacing(1, 0),
