@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
@@ -59,6 +60,7 @@ func (a *App) CheckHealth(_ context.Context, _ *backend.CheckHealthRequest) (*ba
 func (a *App) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /config", a.handleConfig)
 	mux.HandleFunc("POST /chat/completions", a.handleChat)
+	mux.HandleFunc("POST /provider/check", a.handleProviderCheck)
 	// Endpoints the @grafana/assistant SDK calls.
 	mux.HandleFunc("GET /api/v1/usage/limits/prompt", a.handleLimits)
 	mux.HandleFunc("GET /api/v1/settings/terms", a.handleTerms)
@@ -98,6 +100,83 @@ func (a *App) handleConfig(w http.ResponseWriter, r *http.Request) {
 		"orgRules":      a.settings.OrgRules,
 		"isAdmin":       isAdmin(r.Context()),
 	})
+}
+
+// providerCheck is what the configuration page sends to test a provider
+// before (or after) saving it. Empty fields mean the saved values.
+type providerCheck struct {
+	URL    string `json:"url"`
+	APIKey string `json:"apiKey"`
+	// Model, if set, is tried with a one-token completion (checks the key and the model ID).
+	Model string `json:"model"`
+}
+
+// handleProviderCheck (admins only) lists the provider's models and, for a
+// model, sends a one-token request, so the configuration page can suggest
+// model IDs and say whether the URL, key and model work.
+func (a *App) handleProviderCheck(w http.ResponseWriter, r *http.Request) {
+	if !isAdmin(r.Context()) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Only admins can check the provider."})
+		return
+	}
+	var req providerCheck
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request: " + err.Error()})
+		return
+	}
+	url := strings.TrimSuffix(strings.TrimSpace(req.URL), "/")
+	if url == "" {
+		url = a.settings.ProviderURL
+	}
+	key := req.APIKey
+	// The saved key only goes to the saved URL.
+	if key == "" && url == a.settings.ProviderURL {
+		key = a.settings.apiKey
+	}
+	out := map[string]any{"url": url, "keySet": key != ""}
+	models, err := listProviderModels(r.Context(), a.client, url, key)
+	if err != nil {
+		out["modelsError"] = err.Error()
+	} else {
+		out["models"] = models
+	}
+	if req.Model != "" {
+		if err := a.tryModel(r.Context(), url, key, req.Model); err != nil {
+			out["modelError"] = err.Error()
+		} else {
+			out["modelOk"] = true
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// tryModel sends a one-token, non-streaming completion.
+func (a *App) tryModel(ctx context.Context, url, key, model string) error {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	payload, _ := json.Marshal(map[string]any{
+		"model":      model,
+		"messages":   []map[string]string{{"role": "user", "content": "Reply with OK."}},
+		"max_tokens": 16,
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url+"/chat/completions", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	req.Header.Set("X-Title", "Grafana Assistant (BYOK)")
+	res, err := a.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("the provider returned %d: %s", res.StatusCode, providerMessage(res.Body))
+	}
+	return nil
 }
 
 func (a *App) handleLimits(w http.ResponseWriter, _ *http.Request) {

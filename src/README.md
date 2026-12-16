@@ -1,53 +1,29 @@
-<!-- This README file is going to be the one displayed on the Grafana.com website for your plugin. Uncomment and replace the content here before publishing.
+# Grafana Assistant BYOK
 
-Remove any remaining comments before publishing as these may be displayed on Grafana.com -->
+An **unofficial**, open-source Grafana Assistant for self-hosted Grafana that uses **your own model provider**: any OpenAI-compatible API, such as OpenRouter, OpenAI or a local server.
 
-# Assistant
+> Not affiliated with or endorsed by Grafana Labs. It uses the Assistant's plugin ID, so the side chat, "Search with Grafana Assistant", the dashboard landing prompt and inline AI text generation all use it.
 
-<!-- To help maximize the impact of your README and improve usability for users, we propose the following loose structure:
+## What it does
 
-**BEFORE YOU BEGIN**
-- Ensure all links are absolute URLs so that they will work when the README is displayed within Grafana and Grafana.com
-- Write for the people using your plugin, not for developers working on it. Development and contribution instructions belong in a separate CONTRIBUTING.md file
-- Be inspired ✨
-  - [grafana-polystat-panel](https://github.com/grafana/grafana-polystat-panel)
-  - [volkovlabs-variable-panel](https://github.com/volkovlabs/volkovlabs-variable-panel)
+- **Chat** in the side panel on every page, or full page. It shows the model's thinking, each tool step, and the tokens, speed and cost of every answer.
+- **Works with your Grafana** through the Grafana LLM app's tools: searches dashboards, queries data sources, reads alerts. It acts with the signed-in user's permissions.
+- **Builds and edits** dashboards, alert rules, contact points and silences in Grafana's own editors. **It never saves**: the user reviews the change and clicks Save.
+- **Looks at the screen** (models that accept images): a screenshot of the open dashboard or panel, taken in the browser.
+- **Rules**: organization rules for every conversation (e.g. what your data means), and personal rules for each user.
 
-**ADD SOME BADGES**
+## Setup
 
-Badges convey useful information at a glance for users whether in the Catalog or viewing the source code. You can use the generator on [Shields.io](https://shields.io/badges/dynamic-json-badge) together with the Grafana.com API
-to create dynamic badges that update automatically when you publish a new version to the marketplace.
+1. Install and enable the **Grafana LLM app** with MCP tools turned on.
+2. Open the **Configuration** tab of this plugin and set:
+   - the provider URL (e.g. `https://openrouter.ai/api/v1`) and API key. The key is stored encrypted and never sent to browsers;
+   - the models users can pick, which of them take reasoning effort and images, and the default model.
+3. Open the assistant with the ✦ button at the top right of any page.
 
-- For the URL parameter use `https://grafana.com/api/plugins/your-plugin-id`.
-- Example queries:
-  - Downloads: `$.downloads`
-  - Catalog Version: `$.version`
-  - Grafana Dependency: `$.grafanaDependency`
-  - Signature Type: `$.versionSignatureType`
-- Optionally, for the logo parameter use `grafana`.
+Everything users send, and the data the assistant reads with tools, goes to the model provider you configure.
 
-Full example: ![Dynamic JSON Badge](https://img.shields.io/badge/dynamic/json?logo=grafana&query=$.version&url=https://grafana.com/api/plugins/grafana-polystat-panel&label=Marketplace&prefix=v&color=F47A20)
+## Links
 
-Consider other [badges](https://shields.io/badges) as you feel appropriate for your project.
-
-## Overview / Introduction
-Provide one or more paragraphs as an introduction to your plugin to help users understand why they should use it.
-
-Consider including screenshots:
-- in [plugin.json](https://grafana.com/developers/plugin-tools/reference/plugin-json#info) include them as relative links.
-- in the README ensure they are absolute URLs.
-
-## Requirements
-List any requirements or dependencies they may need to run the plugin.
-
-## Getting Started
-Provide a quick start on how to configure and use the plugin.
-
-## Documentation
-If your project has dedicated documentation available for users, provide links here. For help in following Grafana's style recommendations for technical documentation, refer to our [Writer's Toolkit](https://grafana.com/docs/writers-toolkit/).
-
-## Contributing
-Do you want folks to contribute to the plugin or provide feedback through specific means? If so, link to your issue tracker and to a CONTRIBUTING.md file in your repository.
-
-Don't include installation, build, or development setup instructions in this README. Put them in CONTRIBUTING.md instead. Plugin submissions whose README contains these instructions are rejected.
--->
+- [Source and documentation](https://github.com/hamamasmart/grafana-assistant-byok)
+- [What's implemented](https://github.com/hamamasmart/grafana-assistant-byok/blob/main/docs/contract.md)
+- [Issues](https://github.com/hamamasmart/grafana-assistant-byok/issues)
