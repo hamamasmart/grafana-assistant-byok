@@ -5,6 +5,7 @@
 import { locationService } from '@grafana/runtime';
 import { z } from 'zod';
 import type { ToolResult } from './agent';
+import type { Capture } from './capture';
 
 export interface ToolDefinition {
   type: 'function';
@@ -40,6 +41,48 @@ export interface ClientToolEnv {
   userStorage?: KeyValueStorage;
   /** Tools passed in by callers (e.g. inline assistant `tools`, created with createTool). */
   extraTools?: ClientTool[];
+  /** Takes a screenshot; only set when the selected model accepts images. */
+  capture?: (opts: { panel?: string }, signal: AbortSignal) => Promise<Capture>;
+}
+
+export const LOOK_TOOL = 'look_at_dashboard';
+
+function lookTool(capture: NonNullable<ClientToolEnv['capture']>): ClientTool {
+  return {
+    definition: {
+      type: 'function',
+      function: {
+        name: LOOK_TOOL,
+        description:
+          'Take a screenshot of what the user sees and look at it: the open dashboard (all panels), one panel (by title or id), or the current page if it is not a dashboard. Use it to check how panels you created or changed actually look (empty panels, "No data", wrong units, unreadable legends, overlapping panels), to answer questions about what is on screen, and to spot visual anomalies in charts. It shows the page in the user\'s browser with the current time range, so open the dashboard first if needed. Prefer one panel when you only need one.',
+        parameters: {
+          type: 'object',
+          properties: {
+            panel: { type: 'string', description: 'Panel title or id; omit for the whole dashboard or page.' },
+          },
+        },
+      },
+    },
+    run: async (args, signal) => {
+      try {
+        const shot = await capture(
+          { panel: typeof args.panel === 'string' && args.panel ? args.panel : undefined },
+          signal
+        );
+        return {
+          text: `Screenshot of ${shot.description}, ${shot.width}×${shot.height} px. The image follows.`,
+          historyText: `A screenshot of ${shot.description} was shown at the time (images aren't kept in the conversation history).`,
+          image: shot.dataUrl,
+          isError: false,
+        };
+      } catch (e) {
+        if (signal.aborted) {
+          throw e;
+        }
+        return fail(`Could not take a screenshot: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    },
+  };
 }
 
 const ok = (text: string): ToolResult => ({ text, isError: false });
@@ -276,6 +319,7 @@ export function buildClientTools(env: ClientToolEnv): ClientTool[] {
     ...(env.mutationApi ? mutationTools(env.mutationApi) : []),
     ...(env.functions ? functionTools(env.functions) : []),
     ...(env.userStorage ? [previewTool(env.userStorage)] : []),
+    ...(env.capture ? [lookTool(env.capture)] : []),
     ...(env.extraTools ?? []),
   ];
 }

@@ -2,13 +2,30 @@ import React, { useState } from 'react';
 import { css } from '@emotion/css';
 import { AppPluginMeta, GrafanaTheme2, PluginConfigPageProps, PluginMeta } from '@grafana/data';
 import { getBackendSrv } from '@grafana/runtime';
-import { Alert, Button, Field, FieldSet, IconButton, Input, InlineSwitch, SecretInput, Select, Stack, Text, TextArea, useStyles2 } from '@grafana/ui';
+import {
+  Alert,
+  Button,
+  Field,
+  FieldSet,
+  IconButton,
+  Input,
+  InlineSwitch,
+  SecretInput,
+  Select,
+  Stack,
+  Text,
+  useStyles2,
+} from '@grafana/ui';
 import { PLUGIN_ID } from '../../constants';
+import { Rule, parseRules } from '../../assistant/rules';
+import { RulesEditor } from '../rules/RulesEditor';
+import { saveOrgRules } from '../chat/SettingsPanel';
 
 interface ModelRow {
   id: string;
   label: string;
   reasoning: boolean;
+  vision?: boolean;
 }
 
 interface JsonData {
@@ -16,7 +33,7 @@ interface JsonData {
   models?: ModelRow[];
   defaultModel?: string;
   defaultEffort?: string;
-  orgRules?: string;
+  orgRules?: unknown;
 }
 
 export type AppConfigProps = PluginConfigPageProps<AppPluginMeta<JsonData>>;
@@ -31,33 +48,39 @@ export default function AppConfig({ plugin }: AppConfigProps) {
   const [apiKey, setApiKey] = useState('');
   const [keySet, setKeySet] = useState(Boolean(secureJsonFields?.apiKey));
   const [models, setModels] = useState<ModelRow[]>(
-    jsonData?.models?.length ? jsonData.models : [{ id: 'deepseek/deepseek-v4.1-flash-1214', label: 'DeepSeek V4.1 Flash', reasoning: true }]
+    jsonData?.models?.length
+      ? jsonData.models
+      : [{ id: 'deepseek/deepseek-v4.1-flash-1214', label: 'DeepSeek V4.1 Flash', reasoning: true, vision: true }]
   );
   const [defaultModel, setDefaultModel] = useState(jsonData?.defaultModel ?? models[0]?.id);
   const [defaultEffort, setDefaultEffort] = useState(jsonData?.defaultEffort ?? 'low');
-  const [orgRules, setOrgRules] = useState(jsonData?.orgRules ?? '');
+  const [orgRules, setOrgRules] = useState<Rule[]>(parseRules(jsonData?.orgRules));
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const updateModel = (i: number, patch: Partial<ModelRow>) => setModels(models.map((m, j) => (i === j ? { ...m, ...patch } : m)));
+  const updateModel = (i: number, patch: Partial<ModelRow>) =>
+    setModels(models.map((m, j) => (i === j ? { ...m, ...patch } : m)));
 
   const save = async () => {
     setStatus(null);
-    const clean = models.filter((m) => m.id.trim()).map((m) => ({ ...m, id: m.id.trim(), label: m.label.trim() || m.id.trim() }));
+    const clean = models
+      .filter((m) => m.id.trim())
+      .map((m) => ({ ...m, id: m.id.trim(), label: m.label.trim() || m.id.trim() }));
     if (clean.length === 0) {
       setStatus({ ok: false, text: 'Add at least one model.' });
       return;
     }
     try {
+      // Merge into the stored settings so rules saved separately are kept.
+      const current = await getBackendSrv().get(`/api/plugins/${PLUGIN_ID}/settings`);
       await getBackendSrv().post(`/api/plugins/${PLUGIN_ID}/settings`, {
-        enabled: enabled ?? true,
-        pinned: pinned ?? true,
+        enabled: current.enabled ?? enabled ?? true,
+        pinned: current.pinned ?? pinned ?? true,
         jsonData: {
-          ...(jsonData ?? {}),
+          ...(current.jsonData ?? jsonData ?? {}),
           providerUrl: providerUrl.trim(),
           models: clean,
           defaultModel: clean.some((m) => m.id === defaultModel) ? defaultModel : clean[0].id,
           defaultEffort,
-          orgRules,
         },
         ...(apiKey ? { secureJsonData: { apiKey } } : {}),
       });
@@ -75,11 +98,15 @@ export default function AppConfig({ plugin }: AppConfigProps) {
     <div className={styles.page}>
       <FieldSet label="Model provider">
         <Text color="secondary">
-          Any OpenAI-compatible API. OpenRouter gives access to many models with one key; the key is stored encrypted and never
-          sent to browsers.
+          Any OpenAI-compatible API. OpenRouter gives access to many models with one key; the key is stored encrypted
+          and never sent to browsers.
         </Text>
         <Field label="API URL" className={styles.field}>
-          <Input value={providerUrl} onChange={(e) => setProviderUrl(e.currentTarget.value)} placeholder="https://openrouter.ai/api/v1" />
+          <Input
+            value={providerUrl}
+            onChange={(e) => setProviderUrl(e.currentTarget.value)}
+            placeholder="https://openrouter.ai/api/v1"
+          />
         </Field>
         <Field label="API key" className={styles.field}>
           <SecretInput
@@ -98,18 +125,45 @@ export default function AppConfig({ plugin }: AppConfigProps) {
             <span>Model ID</span>
             <span>Label</span>
             <span>Reasoning</span>
+            <span>Images</span>
             <span />
           </div>
           {models.map((m, i) => (
             <div key={i} className={styles.modelRow}>
-              <Input value={m.id} onChange={(e) => updateModel(i, { id: e.currentTarget.value })} placeholder="provider/model" />
-              <Input value={m.label} onChange={(e) => updateModel(i, { label: e.currentTarget.value })} placeholder="Shown in the picker" />
-              <InlineSwitch value={m.reasoning} onChange={(e) => updateModel(i, { reasoning: e.currentTarget.checked })} />
-              <IconButton name="trash-alt" tooltip="Remove" onClick={() => setModels(models.filter((_, j) => j !== i))} />
+              <Input
+                value={m.id}
+                onChange={(e) => updateModel(i, { id: e.currentTarget.value })}
+                placeholder="provider/model"
+              />
+              <Input
+                value={m.label}
+                onChange={(e) => updateModel(i, { label: e.currentTarget.value })}
+                placeholder="Shown in the picker"
+              />
+              <InlineSwitch
+                value={m.reasoning}
+                onChange={(e) => updateModel(i, { reasoning: e.currentTarget.checked })}
+                aria-label="Reasoning"
+              />
+              <InlineSwitch
+                value={Boolean(m.vision)}
+                onChange={(e) => updateModel(i, { vision: e.currentTarget.checked })}
+                aria-label="Accepts images"
+              />
+              <IconButton
+                name="trash-alt"
+                tooltip="Remove"
+                onClick={() => setModels(models.filter((_, j) => j !== i))}
+              />
             </div>
           ))}
           <div>
-            <Button size="sm" variant="secondary" icon="plus" onClick={() => setModels([...models, { id: '', label: '', reasoning: false }])}>
+            <Button
+              size="sm"
+              variant="secondary"
+              icon="plus"
+              onClick={() => setModels([...models, { id: '', label: '', reasoning: false, vision: false }])}
+            >
               Add model
             </Button>
           </div>
@@ -130,8 +184,22 @@ export default function AppConfig({ plugin }: AppConfigProps) {
       </FieldSet>
 
       <FieldSet label="Organization rules">
-        <Text color="secondary">Instructions added to every conversation, for every user. Users can’t remove them.</Text>
-        <TextArea dir="auto" rows={6} value={orgRules} onChange={(e) => setOrgRules(e.currentTarget.value)} placeholder="One rule per line" />
+        <Text color="secondary">
+          Instructions added to every conversation, for every user; users can’t remove them. Describe your data and
+          conventions here (which data source holds what, units, naming).
+        </Text>
+        <div className={styles.field}>
+          <RulesEditor
+            rules={orgRules}
+            onSave={async (rules) => {
+              await saveOrgRules(rules);
+              setOrgRules(rules);
+            }}
+            placeholder="e.g. Sensor data is in the “Prod Postgres” data source"
+            emptyText="No organization rules."
+            saveLabel="Save rules"
+          />
+        </div>
       </FieldSet>
 
       {status && (
@@ -154,10 +222,15 @@ const getStyles = (theme: GrafanaTheme2) => ({
   models: css({ display: 'flex', flexDirection: 'column', gap: theme.spacing(1), marginBottom: theme.spacing(2) }),
   modelHeader: css({
     display: 'grid',
-    gridTemplateColumns: '2fr 1.5fr 90px 32px',
+    gridTemplateColumns: '2fr 1.5fr 80px 70px 32px',
     gap: theme.spacing(1),
     fontSize: theme.typography.bodySmall.fontSize,
     color: theme.colors.text.secondary,
   }),
-  modelRow: css({ display: 'grid', gridTemplateColumns: '2fr 1.5fr 90px 32px', gap: theme.spacing(1), alignItems: 'center' }),
+  modelRow: css({
+    display: 'grid',
+    gridTemplateColumns: '2fr 1.5fr 80px 70px 32px',
+    gap: theme.spacing(1),
+    alignItems: 'center',
+  }),
 });

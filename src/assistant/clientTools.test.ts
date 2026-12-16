@@ -54,10 +54,29 @@ describe('client tools', () => {
 
   it('saves previews to user storage and opens the core preview route', async () => {
     const storage = { setItem: jest.fn(async () => {}) };
-    const preview = buildClientTools({ userStorage: storage }).find((t) => t.definition.function.name === 'preview_dashboard')!;
+    const preview = buildClientTools({ userStorage: storage }).find(
+      (t) => t.definition.function.name === 'preview_dashboard'
+    )!;
     await preview.run({ dashboard: { title: 'Draft' } }, signal);
     const [key, value] = (storage.setItem as jest.Mock).mock.calls[0];
     expect(JSON.parse(value)).toEqual({ title: 'Draft' });
     expect(locationService.push).toHaveBeenCalledWith(`/dashboard/assistant-preview/${encodeURIComponent(btoa(key))}`);
+  });
+
+  it('offers look_at_dashboard only with a capture function, and returns the image', async () => {
+    expect(names(buildClientTools({}))).not.toContain('look_at_dashboard');
+    const capture = jest.fn(async () => ({
+      dataUrl: 'data:image/jpeg;base64,AAA',
+      width: 800,
+      height: 400,
+      description: 'panel "pH"',
+    }));
+    const tool = buildClientTools({ capture }).find((t) => t.definition.function.name === 'look_at_dashboard')!;
+    const result = await tool.run({ panel: 'pH' }, signal);
+    expect(capture).toHaveBeenCalledWith({ panel: 'pH' }, signal);
+    expect(result).toMatchObject({ isError: false, image: 'data:image/jpeg;base64,AAA' });
+    expect(result.text).toContain('panel "pH"');
+    capture.mockRejectedValueOnce(new Error('No panel matches "x"'));
+    expect(await tool.run({ panel: 'x' }, signal)).toMatchObject({ isError: true });
   });
 });

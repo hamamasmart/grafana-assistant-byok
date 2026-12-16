@@ -5,6 +5,7 @@
 import { getBackendSrv } from '@grafana/runtime';
 import { lastValueFrom } from 'rxjs';
 import { PLUGIN_ID } from '../constants';
+import { Rule, parseRules } from './rules';
 import { AssistantTurn, SSEParser, applyChunk, emptyTurn } from './stream';
 
 const BASE = `/api/plugins/${PLUGIN_ID}/resources`;
@@ -13,6 +14,8 @@ export interface ModelOption {
   id: string;
   label?: string;
   reasoning?: boolean;
+  /** Accepts images (enables the screenshot tool). */
+  vision?: boolean;
 }
 
 export interface AssistantConfig {
@@ -21,13 +24,15 @@ export interface AssistantConfig {
   defaultModel: string;
   efforts: string[];
   defaultEffort: string;
-  orgRules: string;
+  orgRules: Rule[];
   isAdmin: boolean;
 }
 
 export async function fetchConfig(): Promise<AssistantConfig> {
-  const res = await lastValueFrom(getBackendSrv().fetch<AssistantConfig>({ url: `${BASE}/config`, showErrorAlert: false }));
-  return res.data;
+  const res = await lastValueFrom(
+    getBackendSrv().fetch<AssistantConfig>({ url: `${BASE}/config`, showErrorAlert: false })
+  );
+  return { ...res.data, orgRules: parseRules(res.data.orgRules) };
 }
 
 export interface CompletionRequest {

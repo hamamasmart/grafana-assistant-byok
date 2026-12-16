@@ -4,19 +4,31 @@
 
 import { AssistantTurn, ToolCall, Usage, parseArguments } from './stream';
 
+/** Multimodal user content (OpenAI format), used for screenshots. */
+export type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
+
 export type ChatMessage =
-  | { role: 'system' | 'user'; content: string }
+  | { role: 'system'; content: string }
+  | { role: 'user'; content: string | ContentPart[] }
   | { role: 'assistant'; content: string; tool_calls?: ToolCall[] }
   | { role: 'tool'; tool_call_id: string; content: string };
 
 export interface ToolResult {
   text: string;
   isError: boolean;
+  /** An image for the model to look at (data URL), e.g. a screenshot. */
+  image?: string;
+  /** Replaces `text` in the saved conversation when an image was sent (images aren't kept). */
+  historyText?: string;
 }
 
 export interface AgentDeps {
   /** Streams one completion; calls onUpdate with the turn so far and resolves with the final turn. */
-  complete: (messages: ChatMessage[], onUpdate: (turn: AssistantTurn) => void, signal: AbortSignal) => Promise<AssistantTurn>;
+  complete: (
+    messages: ChatMessage[],
+    onUpdate: (turn: AssistantTurn) => void,
+    signal: AbortSignal
+  ) => Promise<AssistantTurn>;
   callTool: (name: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<ToolResult>;
   /** Called after each tool call (e.g. to open a dashboard the tool created). */
   afterTool?: (name: string, result: ToolResult) => void;
@@ -26,7 +38,15 @@ export interface AgentDeps {
 export type Step =
   | { kind: 'thinking'; text: string; durationMs?: number }
   | { kind: 'text'; text: string }
-  | { kind: 'tool'; id: string; name: string; args: string; status: 'running' | 'done' | 'error'; result?: string };
+  | {
+      kind: 'tool';
+      id: string;
+      name: string;
+      args: string;
+      status: 'running' | 'done' | 'error';
+      result?: string;
+      image?: string;
+    };
 
 export interface AgentResult {
   added: ChatMessage[];
@@ -65,7 +85,14 @@ export async function runAgent(
   signal: AbortSignal,
   now: () => number = Date.now
 ): Promise<AgentResult> {
+  // `added` is what the conversation keeps; `wire` is what the model gets in
+  // this run, the same plus images (too large to keep in history).
   const added: ChatMessage[] = [];
+  const wire: ChatMessage[] = [];
+  const push = (m: ChatMessage, onWire: ChatMessage = m) => {
+    added.push(m);
+    wire.push(onWire);
+  };
   const steps: Step[] = [];
   let usage: Usage = { promptTokens: 0, completionTokens: 0 };
   const emit = () => onSteps(steps.map((s) => ({ ...s })));
@@ -91,7 +118,7 @@ export async function runAgent(
       steps[tIdx] = { kind: 'text', text: turn.content };
     };
     const turn = await deps.complete(
-      [...messages, ...added],
+      [...messages, ...wire],
       (partial) => {
         sync(partial);
         emit();
@@ -102,7 +129,7 @@ export async function runAgent(
     usage = addUsage(usage, turn.usage);
     const tIdx = thinkingIndex === -1 ? textIndex : textIndex + 1;
     const calls = turn.toolCalls.filter((c) => c.function.name);
-    added.push({ role: 'assistant', content: turn.content, ...(calls.length ? { tool_calls: calls } : {}) });
+    push({ role: 'assistant', content: turn.content, ...(calls.length ? { tool_calls: calls } : {}) });
     if (!turn.content) {
       steps.splice(tIdx, 1);
     }
@@ -113,8 +140,15 @@ export async function runAgent(
     if (round === MAX_TOOL_ROUNDS) {
       break;
     }
+    const images: ContentPart[] = [];
     for (const call of calls) {
-      const step: Step = { kind: 'tool', id: call.id, name: call.function.name, args: call.function.arguments, status: 'running' };
+      const step: Step = {
+        kind: 'tool',
+        id: call.id,
+        name: call.function.name,
+        args: call.function.arguments,
+        status: 'running',
+      };
       const stepIndex = steps.push(step) - 1;
       emit();
       let result: ToolResult;
@@ -126,15 +160,38 @@ export async function runAgent(
         }
         result = { text: `Tool call failed: ${e instanceof Error ? e.message : String(e)}`, isError: true };
       }
-      steps[stepIndex] = { ...step, status: result.isError ? 'error' : 'done', result: result.text };
+      steps[stepIndex] = {
+        ...step,
+        status: result.isError ? 'error' : 'done',
+        result: result.text,
+        ...(result.image ? { image: result.image } : {}),
+      };
       emit();
       deps.afterTool?.(call.function.name, result);
-      added.push({ role: 'tool', tool_call_id: call.id, content: truncate(result.isError ? `ERROR: ${result.text}` : result.text) });
+      const content = truncate(result.isError ? `ERROR: ${result.text}` : result.text);
+      push(
+        {
+          role: 'tool',
+          tool_call_id: call.id,
+          content: result.image && result.historyText ? result.historyText : content,
+        },
+        { role: 'tool', tool_call_id: call.id, content }
+      );
+      if (result.image && !result.isError) {
+        images.push(
+          { type: 'text', text: `Image from ${call.function.name} (call ${call.id}):` },
+          { type: 'image_url', image_url: { url: result.image } }
+        );
+      }
+    }
+    if (images.length) {
+      // Tool messages can't carry images, so they follow as a user message (this run only).
+      wire.push({ role: 'user', content: images });
     }
   }
   const note = `I stopped after ${MAX_TOOL_ROUNDS} rounds of tool calls without a final answer. Try a narrower question.`;
   steps.push({ kind: 'text', text: note });
   emit();
-  added.push({ role: 'assistant', content: note });
+  push({ role: 'assistant', content: note });
   return { added, usage };
 }

@@ -69,8 +69,9 @@ Events `open-extension-sidebar` / `toggle-extension-sidebar` / `close-extension-
 |---|---|---|
 | Provider URL + API key (any OpenAI-compatible API; key stored encrypted, never sent to browsers) | plugin Configuration page | admins |
 | Models users can pick (ID, label, supports reasoning), default model, default reasoning effort | plugin Configuration page | admins |
-| Organization rules (added to every conversation) | Configuration page, or the chat's settings view | admins |
-| Personal rules | chat's settings view (Grafana user storage) | each user |
+| Organization rules: a list, each can be turned off (added to every conversation) | Configuration page, or the chat's settings view | admins |
+| Which models accept images (enables `look_at_dashboard`, screenshots taken in the browser) | Configuration page | admins |
+| Personal rules: a list, each can be turned off | chat's settings view (Grafana user storage) | each user |
 | Model, mode and reasoning effort (off / low / medium / high) per conversation | composer | each user |
 
 ## Backend resource API (`/api/plugins/grafana-assistant-app/resources/...`)

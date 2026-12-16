@@ -38,7 +38,13 @@ const key = (login: string) => `grafana-assistant-app:conversations:${login}`;
 const legacyKey = (login: string) => `hamama-assistant-app:conversations:${login}`;
 
 export function newConversation(): Conversation {
-  return { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, title: '', updatedAt: Date.now(), messages: [], exchanges: [] };
+  return {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    title: '',
+    updatedAt: Date.now(),
+    messages: [],
+    exchanges: [],
+  };
 }
 
 export function titleFrom(text: string): string {
@@ -61,7 +67,12 @@ export function loadConversations(login: string, storage: Storage = window.local
 }
 
 /** Saves the conversation (newest first, empty ones skipped) and returns the updated list. */
-export function saveConversation(login: string, conversation: Conversation, storage: Storage = window.localStorage): Conversation[] {
+export function saveConversation(
+  login: string,
+  conversation: Conversation,
+  storage: Storage = window.localStorage
+): Conversation[] {
+  conversation = withoutImages(conversation);
   const others = loadConversations(login, storage).filter((c) => c.id !== conversation.id);
   const list = conversation.exchanges.length ? [conversation, ...others] : others;
   const trimmed = list.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_CONVERSATIONS);
@@ -78,4 +89,28 @@ export function deleteConversation(login: string, id: string, storage: Storage =
   const list = loadConversations(login, storage).filter((c) => c.id !== id);
   storage.setItem(key(login), JSON.stringify(list));
   return list;
+}
+
+/** Screenshots are large; they're shown while answering but never stored. */
+export function withoutImages(c: Conversation): Conversation {
+  const hasImage =
+    c.exchanges.some((e) => e.steps.some((s) => s.kind === 'tool' && s.image)) ||
+    c.messages.some((m) => m.role === 'user' && Array.isArray(m.content));
+  if (!hasImage) {
+    return c;
+  }
+  return {
+    ...c,
+    exchanges: c.exchanges.map((e) => ({
+      ...e,
+      steps: e.steps.map((s) => {
+        if (s.kind !== 'tool' || !s.image) {
+          return s;
+        }
+        const { image, ...rest } = s;
+        return rest;
+      }),
+    })),
+    messages: c.messages.filter((m) => !(m.role === 'user' && Array.isArray(m.content))),
+  };
 }

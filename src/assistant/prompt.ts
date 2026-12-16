@@ -2,6 +2,8 @@
 // everything else is built here. Keep it about how to work, not about specific
 // table/column names: the model must discover those with tools.
 
+import { Rule, rulesForPrompt } from './rules';
+
 export type BuiltInMode = 'assistant' | 'dashboarding' | 'investigation';
 
 export interface ModeContribution {
@@ -25,7 +27,7 @@ export interface PromptContext {
   timezone: string;
   mode: string;
   /** The user's own rules. */
-  userRules?: string;
+  userRules?: Rule[];
   /** Modes contributed by other plugins (extension manifests). */
   contributedModes?: ModeContribution[];
   /** Skill attached to this conversation, if any. */
@@ -34,6 +36,8 @@ export interface PromptContext {
   context?: string[];
   /** Capabilities available right now. */
   canEditOpenDashboard?: boolean;
+  /** The model can look at the screen (look_at_dashboard). */
+  canSee?: boolean;
 }
 
 const MODES: Record<BuiltInMode, string> = {
@@ -75,19 +79,28 @@ Always reply in the language of the user's latest message (an English question g
 ## Answering
 - Be concise. Use Markdown: short lists, tables for numbers, code blocks for SQL.
 - If the data can't answer the question, say so plainly instead of guessing.`);
+  if (ctx.canSee) {
+    parts.push(
+      'You can see the screen with look_at_dashboard. After you create or change a dashboard or panel, open it and look at it; fix problems such as "No data", wrong units or unreadable legends before you finish. Use it when the user asks about what is on screen or how something looks.'
+    );
+  }
   if (ctx.canEditOpenDashboard) {
     parts.push('A dashboard is open and you can edit it live with dashboard_commands / dashboard_execute.');
   }
   if (ctx.contributedModes?.length) {
     parts.push(
-      '## Other modes (from plugins)\n' + ctx.contributedModes.map((m) => `- ${m.label} (${m.modeId}): ${m.description} Use when: ${m.whenToUse}`).join('\n')
+      '## Other modes (from plugins)\n' +
+        ctx.contributedModes
+          .map((m) => `- ${m.label} (${m.modeId}): ${m.description} Use when: ${m.whenToUse}`)
+          .join('\n')
     );
   }
   if (ctx.skill) {
     parts.push(`## Skill: ${ctx.skill.title}\n${ctx.skill.description}\n\n${ctx.skill.content}`);
   }
-  if (ctx.userRules?.trim()) {
-    parts.push(`## The user's own rules (follow them unless they conflict with the organization rules)\n${ctx.userRules.trim()}`);
+  const userRules = rulesForPrompt(ctx.userRules ?? []);
+  if (userRules) {
+    parts.push(`## The user's own rules (follow them unless they conflict with the organization rules)\n${userRules}`);
   }
   if (ctx.context?.length) {
     parts.push('## Context attached by the user or the page\n' + ctx.context.join('\n\n'));

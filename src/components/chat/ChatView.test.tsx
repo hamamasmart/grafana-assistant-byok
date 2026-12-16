@@ -20,7 +20,8 @@ jest.mock('../../assistant/backendClient', () => ({
 jest.mock('@grafana/llm', () => ({
   mcp: {
     useMCPClient: () => ({ enabled: true, client: { listTools, callTool } }),
-    convertToolsToOpenAI: (tools: Array<{ name: string }>) => tools.map((t) => ({ type: 'function', function: { name: t.name } })),
+    convertToolsToOpenAI: (tools: Array<{ name: string }>) =>
+      tools.map((t) => ({ type: 'function', function: { name: t.name } })),
   },
 }));
 
@@ -58,7 +59,7 @@ const config = {
   defaultModel: 'm1',
   efforts: ['none', 'low', 'medium', 'high'],
   defaultEffort: 'low',
-  orgRules: 'Use Celsius.',
+  orgRules: [{ id: 'a', text: 'Use Celsius.', enabled: true }],
   isAdmin: false,
 };
 
@@ -81,12 +82,23 @@ describe('ChatView', () => {
   it('answers with thinking, tools, the chosen model and usage', async () => {
     streamCompletion
       .mockImplementationOnce(async (_req, onUpdate) => {
-        const turn = { content: '', reasoning: 'Check the DB.', toolCalls: [{ id: 'c1', type: 'function', function: { name: 'query_sql', arguments: '{"query":"select 1"}' } }] };
+        const turn = {
+          content: '',
+          reasoning: 'Check the DB.',
+          toolCalls: [
+            { id: 'c1', type: 'function', function: { name: 'query_sql', arguments: '{"query":"select 1"}' } },
+          ],
+        };
         onUpdate(turn);
         return turn;
       })
       .mockImplementationOnce(async (_req, onUpdate) => {
-        const turn = { content: 'There are **10** sensors.', reasoning: '', toolCalls: [], usage: { promptTokens: 100, completionTokens: 20, cost: 0.0005 } };
+        const turn = {
+          content: 'There are **10** sensors.',
+          reasoning: '',
+          toolCalls: [],
+          usage: { promptTokens: 100, completionTokens: 20, cost: 0.0005 },
+        };
         onUpdate(turn);
         return turn;
       });
@@ -117,7 +129,9 @@ describe('ChatView', () => {
 
   it('opens with a request from openAssistant and sends it', async () => {
     streamCompletion.mockResolvedValue({ content: 'Done.', reasoning: '', toolCalls: [] });
-    render(<ChatView variant="sidebar" request={{ requestId: 'x1', prompt: 'Summarize this dashboard', origin: 'test' }} />);
+    render(
+      <ChatView variant="sidebar" request={{ requestId: 'x1', prompt: 'Summarize this dashboard', origin: 'test' }} />
+    );
     expect(await screen.findByText('Done.')).toBeInTheDocument();
     expect(screen.getAllByText('Summarize this dashboard').length).toBeGreaterThan(0);
   });

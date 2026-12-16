@@ -22,6 +22,7 @@ const LABELS: Record<string, string> = {
   list_sql_tables: 'Listed tables',
   describe_sql_table: 'Described table',
   query_sql: 'Ran SQL query',
+  look_at_dashboard: 'Looked at the screen',
   alerting_rules_read: 'Read alert rules',
   alerting_rules_write: 'Changed alert rules',
   list_alert_groups: 'Read alert groups',
@@ -40,7 +41,7 @@ function humanize(name: string) {
 /** A short hint of what the call was about (query, table, search term). */
 function detail(step: ToolStep): string {
   const args = parseArguments(step.args);
-  const v = args.query ?? args.table ?? args.title ?? args.uid ?? args.name;
+  const v = args.query ?? args.table ?? args.title ?? args.uid ?? args.name ?? args.panel;
   if (typeof v !== 'string' || !v) {
     return '';
   }
@@ -79,6 +80,11 @@ function ToolRow({ step }: { step: ToolStep }) {
         )}
         <Icon name={open ? 'angle-up' : 'angle-down'} size="sm" className={styles.chevron} />
       </button>
+      {step.image && (
+        <a href={step.image} target="_blank" rel="noreferrer" className={styles.shotLink} title="Open the screenshot">
+          <img className={styles.shot} src={step.image} alt="Screenshot the assistant looked at" />
+        </a>
+      )}
       {open && (
         <div className={styles.details}>
           <div className={styles.caption}>{step.name}</div>
@@ -133,6 +139,16 @@ const getStyles = (theme: GrafanaTheme2) => ({
   done: css({ color: theme.colors.success.text }),
   error: css({ color: theme.colors.warning.text }),
   label: css({ color: theme.colors.text.primary, flexShrink: 0 }),
+  shotLink: css({ display: 'block', padding: theme.spacing(0, 1, 1, 4) }),
+  shot: css({
+    display: 'block',
+    maxWidth: '100%',
+    maxHeight: 240,
+    objectFit: 'contain',
+    objectPosition: 'left top',
+    borderRadius: theme.shape.radius.default,
+    border: `1px solid ${theme.colors.border.weak}`,
+  }),
   hint: css({
     flex: 1,
     minWidth: 0,
@@ -144,7 +160,11 @@ const getStyles = (theme: GrafanaTheme2) => ({
   }),
   chevron: css({ marginInlineStart: 'auto', flexShrink: 0 }),
   details: css({ padding: theme.spacing(0.5, 1, 1, 4) }),
-  caption: css({ fontSize: theme.typography.bodySmall.fontSize, color: theme.colors.text.secondary, margin: theme.spacing(0.5, 0, 0.25) }),
+  caption: css({
+    fontSize: theme.typography.bodySmall.fontSize,
+    color: theme.colors.text.secondary,
+    margin: theme.spacing(0.5, 0, 0.25),
+  }),
   pre: css({
     margin: 0,
     maxHeight: 220,

@@ -28,7 +28,12 @@ function group(steps: Step[], streaming: boolean): Block[] {
     } else if (s.kind === 'thinking') {
       if (s.text.trim()) {
         // Still thinking while nothing follows it in a streaming reply.
-        out.push({ kind: 'thinking', text: s.text, durationMs: s.durationMs, live: streaming && i === steps.length - 1 });
+        out.push({
+          kind: 'thinking',
+          text: s.text,
+          durationMs: s.durationMs,
+          live: streaming && i === steps.length - 1,
+        });
       }
     } else if (s.text.trim()) {
       out.push({ kind: 'text', text: s.text });
@@ -53,7 +58,9 @@ function Thinking({ text, durationMs, live }: { text: string; durationMs?: numbe
     <div className={styles.thinking}>
       <button type="button" className={styles.thinkingHeader} onClick={() => setOpen(!open)} aria-expanded={open}>
         <Icon name="brain" size="sm" />
-        <span className={cx(live && styles.shimmer)}>{live ? 'Thinking…' : seconds ? `Thought for ${seconds}s` : 'Thought'}</span>
+        <span className={cx(live && styles.shimmer)}>
+          {live ? 'Thinking…' : seconds ? `Thought for ${seconds}s` : 'Thought'}
+        </span>
         <Icon name={open ? 'angle-up' : 'angle-down'} size="sm" />
       </button>
       {open && (
@@ -87,7 +94,11 @@ function formatUsage(exchange: Exchange, modelLabel?: string): string | null {
     return null;
   }
   const tokens = u.promptTokens + u.completionTokens;
-  const parts = [modelLabel, tokens ? `${tokens.toLocaleString()} tokens` : undefined, u.cost !== undefined ? `$${u.cost < 0.01 ? u.cost.toFixed(4) : u.cost.toFixed(2)}` : undefined];
+  const parts = [
+    modelLabel,
+    tokens ? `${tokens.toLocaleString()} tokens` : undefined,
+    u.cost !== undefined ? `$${u.cost < 0.01 ? u.cost.toFixed(4) : u.cost.toFixed(2)}` : undefined,
+  ];
   return parts.filter(Boolean).join(' · ');
 }
 
@@ -120,11 +131,12 @@ export function ExchangeView({ exchange, live, isLast, busy, onRetry, onEdit, mo
           <IconButton className={styles.editButton} name="pen" size="sm" tooltip="Edit and resend" onClick={onEdit} />
         )}
         <div className={styles.user}>
-          {(exchange.context || exchange.attachments?.length) && (
+          {(Boolean(exchange.context) || Boolean(exchange.attachments?.length)) && (
             <div className={styles.userContext}>
               {exchange.context && (
                 <span className={styles.userContextItem}>
-                  <Icon name={contextIcon(exchange.context)} size="xs" /> <span dir="auto">{contextLabel(exchange.context)}</span>
+                  <Icon name={contextIcon(exchange.context)} size="xs" />{' '}
+                  <span dir="auto">{contextLabel(exchange.context)}</span>
                 </span>
               )}
               {exchange.attachments?.map((a) => (
@@ -182,11 +194,20 @@ export function ExchangeView({ exchange, live, isLast, busy, onRetry, onEdit, mo
 }
 
 const shimmer = keyframes({ '0%': { backgroundPosition: '-200% 0' }, '100%': { backgroundPosition: '200% 0' } });
-const bounce = keyframes({ '0%, 80%, 100%': { opacity: 0.3, transform: 'translateY(0)' }, '40%': { opacity: 1, transform: 'translateY(-3px)' } });
+const bounce = keyframes({
+  '0%, 80%, 100%': { opacity: 0.3, transform: 'translateY(0)' },
+  '40%': { opacity: 1, transform: 'translateY(-3px)' },
+});
 
 const getStyles = (theme: GrafanaTheme2) => ({
   exchange: css({ display: 'flex', flexDirection: 'column', gap: theme.spacing(1.5) }),
-  userRow: css({ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: theme.spacing(0.5), '&:hover button': { opacity: 1 } }),
+  userRow: css({
+    display: 'flex',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    gap: theme.spacing(0.5),
+    '&:hover button': { opacity: 1 },
+  }),
   editButton: css({ opacity: 0, transition: 'opacity 0.15s' }),
   user: css({
     maxWidth: '85%',
@@ -235,15 +256,31 @@ const getStyles = (theme: GrafanaTheme2) => ({
     maxHeight: 240,
     overflowY: 'auto',
   }),
-  waiting: css({ display: 'flex', alignItems: 'center', gap: theme.spacing(1), color: theme.colors.text.secondary, fontSize: theme.typography.bodySmall.fontSize }),
+  waiting: css({
+    display: 'flex',
+    alignItems: 'center',
+    gap: theme.spacing(1),
+    color: theme.colors.text.secondary,
+    fontSize: theme.typography.bodySmall.fontSize,
+  }),
   dots: css({
     display: 'inline-flex',
     gap: 3,
-    '& span': { width: 6, height: 6, borderRadius: '50%', background: theme.colors.text.secondary, animation: `${bounce} 1.2s infinite ease-in-out` },
+    '& span': {
+      width: 6,
+      height: 6,
+      borderRadius: '50%',
+      background: theme.colors.text.secondary,
+      animation: `${bounce} 1.2s infinite ease-in-out`,
+    },
     '& span:nth-of-type(2)': { animationDelay: '0.15s' },
     '& span:nth-of-type(3)': { animationDelay: '0.3s' },
   }),
   alert: css({ marginBottom: 0 }),
   actions: css({ display: 'flex', alignItems: 'center', gap: theme.spacing(0.5), color: theme.colors.text.secondary }),
-  usage: css({ marginInlineStart: theme.spacing(0.5), fontSize: theme.typography.bodySmall.fontSize, color: theme.colors.text.disabled }),
+  usage: css({
+    marginInlineStart: theme.spacing(0.5),
+    fontSize: theme.typography.bodySmall.fontSize,
+    color: theme.colors.text.disabled,
+  }),
 });

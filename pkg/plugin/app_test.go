@@ -60,7 +60,7 @@ func TestConfigReportsAdminAndModels(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &cfg))
 	assert.Equal(t, true, cfg["isAdmin"])
 	assert.Equal(t, true, cfg["configured"])
-	assert.Equal(t, "Be brief.", cfg["orgRules"])
+	assert.Equal(t, []any{map[string]any{"id": "legacy-0", "text": "Be brief.", "enabled": true}}, cfg["orgRules"], "the old text format becomes a rule list")
 	assert.Equal(t, "m1", cfg["defaultModel"])
 
 	rec = call(t, a, http.MethodGet, "/config", "", &backend.User{Login: "y", Role: "Viewer"})
@@ -176,4 +176,19 @@ func TestHealth(t *testing.T) {
 	res, err = newTestApp(t, `{}`, "k").CheckHealth(context.Background(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, backend.HealthStatusOk, res.Status)
+}
+
+func TestOrgRules(t *testing.T) {
+	var r Rules
+	require.NoError(t, json.Unmarshal([]byte(`"Use Celsius.\n\n  Be brief. "`), &r))
+	assert.Equal(t, Rules{{ID: "legacy-0", Text: "Use Celsius.", Enabled: true}, {ID: "legacy-2", Text: "Be brief.", Enabled: true}}, r)
+
+	require.NoError(t, json.Unmarshal([]byte(`[{"id":"a","text":"One"},{"id":"b","text":"Off","enabled":false},{"text":"  multi\n line  "}]`), &r))
+	assert.Equal(t, "- One\n- multi line", r.Prompt(), "disabled and empty rules are left out")
+	assert.Equal(t, "rule-2", r[2].ID)
+
+	a := newTestApp(t, `{"models":[{"id":"m"}],"orgRules":[{"id":"a","text":"Off","enabled":false}]}`, "k")
+	body, err := a.upstreamRequest(chatRequest{Model: "m", Messages: []json.RawMessage{json.RawMessage(`{"role":"user","content":"hi"}`)}})
+	require.NoError(t, err)
+	assert.Len(t, body["messages"].([]any), 1, "no system message when every rule is off")
 }

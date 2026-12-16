@@ -1,21 +1,23 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { css } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { getBackendSrv } from '@grafana/runtime';
-import { Alert, Button, LinkButton, Stack, Text, TextArea, useStyles2 } from '@grafana/ui';
+import { LinkButton, Text, useStyles2 } from '@grafana/ui';
 import { PLUGIN_ID } from '../../constants';
+import { Rule } from '../../assistant/rules';
+import { RulesEditor } from '../rules/RulesEditor';
 
 interface Props {
-  userRules: string;
-  onSaveUserRules: (rules: string) => Promise<void>;
-  orgRules: string;
+  userRules: Rule[];
+  onSaveUserRules: (rules: Rule[]) => Promise<void>;
+  orgRules: Rule[];
   isAdmin: boolean;
   /** Called after an admin saved org rules (so config is reloaded). */
   onOrgRulesSaved: () => void;
 }
 
-/** Saves org rules into the plugin's jsonData (admin only; Grafana enforces it). */
-export async function saveOrgRules(rules: string) {
+/** Saves org rules into the plugin's jsonData, keeping the other settings (admin only; Grafana enforces it). */
+export async function saveOrgRules(rules: Rule[]) {
   const current = await getBackendSrv().get(`/api/plugins/${PLUGIN_ID}/settings`);
   await getBackendSrv().post(`/api/plugins/${PLUGIN_ID}/settings`, {
     enabled: current.enabled,
@@ -26,43 +28,22 @@ export async function saveOrgRules(rules: string) {
 
 export function SettingsPanel({ userRules, onSaveUserRules, orgRules, isAdmin, onOrgRulesSaved }: Props) {
   const styles = useStyles2(getStyles);
-  const [mine, setMine] = useState(userRules);
-  const [org, setOrg] = useState(orgRules);
-  const [saved, setSaved] = useState<'mine' | 'org' | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const flash = (which: 'mine' | 'org') => {
-    setSaved(which);
-    setTimeout(() => setSaved(null), 2000);
-  };
-
   return (
     <div className={styles.panel}>
       <section className={styles.section}>
         <Text element="h4">Your rules</Text>
         <Text color="secondary" variant="bodySmall">
           Instructions the assistant follows in all your conversations, e.g. “Answer in English”, “Use Celsius”, “Prefer
-          time series panels”. Only you see them.
+          time series panels”. Only you see them; turn one off to pause it.
         </Text>
-        <TextArea dir="auto" rows={6} value={mine} onChange={(e) => setMine(e.currentTarget.value)} placeholder="One rule per line" />
-        <Stack justifyContent="flex-end" alignItems="center">
-          {saved === 'mine' && <Text color="success">Saved</Text>}
-          <Button
-            size="sm"
-            disabled={mine === userRules}
-            onClick={async () => {
-              setError(null);
-              try {
-                await onSaveUserRules(mine);
-                flash('mine');
-              } catch (e) {
-                setError(e instanceof Error ? e.message : String(e));
-              }
-            }}
-          >
-            Save my rules
-          </Button>
-        </Stack>
+        <RulesEditor
+          rules={userRules}
+          onSave={onSaveUserRules}
+          placeholder="e.g. Always show temperatures in °C"
+          emptyText="No personal rules yet."
+          saveLabel="Save my rules"
+          testId="user-rules"
+        />
       </section>
 
       <section className={styles.section}>
@@ -72,49 +53,26 @@ export function SettingsPanel({ userRules, onSaveUserRules, orgRules, isAdmin, o
             ? 'Set by admins and applied to everyone’s conversations; users can’t turn them off.'
             : 'Set by your Grafana admins and applied to all conversations.'}
         </Text>
-        {isAdmin ? (
-          <>
-            <TextArea dir="auto" rows={6} value={org} onChange={(e) => setOrg(e.currentTarget.value)} placeholder="One rule per line" />
-            <Stack justifyContent="space-between" alignItems="center">
+        <RulesEditor
+          rules={orgRules}
+          readOnly={!isAdmin}
+          onSave={async (rules) => {
+            await saveOrgRules(rules);
+            onOrgRulesSaved();
+          }}
+          placeholder="e.g. Sensor data is in the “Hamama Sensors” data source"
+          emptyText="No organization rules."
+          saveLabel="Save organization rules"
+          testId="org-rules"
+          extra={
+            isAdmin && (
               <LinkButton size="sm" variant="secondary" fill="text" icon="cog" href={`/plugins/${PLUGIN_ID}`}>
                 Models and provider key
               </LinkButton>
-              <Stack alignItems="center">
-                {saved === 'org' && <Text color="success">Saved</Text>}
-                <Button
-                  size="sm"
-                  disabled={org === orgRules}
-                  onClick={async () => {
-                    setError(null);
-                    try {
-                      await saveOrgRules(org);
-                      onOrgRulesSaved();
-                      flash('org');
-                    } catch (e) {
-                      setError(e instanceof Error ? e.message : String(e));
-                    }
-                  }}
-                >
-                  Save organization rules
-                </Button>
-              </Stack>
-            </Stack>
-          </>
-        ) : orgRules.trim() ? (
-          <pre className={styles.readonly} dir="auto">
-            {orgRules}
-          </pre>
-        ) : (
-          <Text color="secondary" italic>
-            None
-          </Text>
-        )}
+            )
+          }
+        />
       </section>
-      {error && (
-        <Alert title="Couldn’t save" severity="error">
-          {error}
-        </Alert>
-      )}
     </div>
   );
 }
@@ -122,14 +80,4 @@ export function SettingsPanel({ userRules, onSaveUserRules, orgRules, isAdmin, o
 const getStyles = (theme: GrafanaTheme2) => ({
   panel: css({ display: 'flex', flexDirection: 'column', gap: theme.spacing(3) }),
   section: css({ display: 'flex', flexDirection: 'column', gap: theme.spacing(1) }),
-  readonly: css({
-    margin: 0,
-    whiteSpace: 'pre-wrap',
-    fontFamily: theme.typography.fontFamily,
-    fontSize: theme.typography.bodySmall.fontSize,
-    background: theme.colors.background.secondary,
-    border: `1px solid ${theme.colors.border.weak}`,
-    borderRadius: theme.shape.radius.default,
-    padding: theme.spacing(1),
-  }),
 });

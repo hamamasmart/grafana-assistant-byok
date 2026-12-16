@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
@@ -145,7 +144,7 @@ func (a *App) upstreamRequest(req chatRequest) (map[string]any, error) {
 		return nil, fmt.Errorf("no messages")
 	}
 	messages := make([]any, 0, len(req.Messages)+1)
-	if rules := strings.TrimSpace(a.settings.OrgRules); rules != "" {
+	if rules := a.settings.OrgRules.Prompt(); rules != "" {
 		messages = append(messages, map[string]string{
 			"role":    "system",
 			"content": "Organization rules set by the Grafana admin. Always follow them:\n" + rules,

@@ -26,6 +26,7 @@ What's implemented, and what only exists in Grafana Cloud, is listed in [`docs/c
 - Tools for data sources you don't have are left out.
 
 **In-browser tools**
+- Look at the screen: a screenshot of the open dashboard, one panel, or the page, taken in the browser. This needs a model that accepts images, marked **Images** in the configuration. Screenshots are never stored.
 - Navigate Grafana.
 - Open dashboards it builds.
 - Edit the open dashboard live without saving.
@@ -34,13 +35,13 @@ What's implemented, and what only exists in Grafana Cloud, is listed in [`docs/c
 
 **Choices for users**
 - Pick a model, a mode (assistant, dashboarding, investigation), and reasoning effort (off, low, medium, high).
-- Keep personal rules.
+- Keep a list of personal rules, each of which can be turned off.
 
 **Admin controls**
 - Provider URL and key. The key is stored encrypted and never sent to browsers.
-- The models users can pick.
+- The models users can pick, and which of them accept reasoning effort and images.
 - Default model and reasoning effort.
-- Organization rules added to every conversation, e.g. what your data means.
+- A list of organization rules added to every conversation, e.g. what your data means.
 
 **Language**
 - Replies in the language of the user's message.

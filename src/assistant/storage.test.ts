@@ -1,4 +1,12 @@
-import { MAX_CONVERSATIONS, deleteConversation, loadConversations, newConversation, saveConversation, titleFrom } from './storage';
+import {
+  withoutImages,
+  MAX_CONVERSATIONS,
+  deleteConversation,
+  loadConversations,
+  newConversation,
+  saveConversation,
+  titleFrom,
+} from './storage';
 
 class MemoryStorage {
   private data = new Map<string, string>();
@@ -64,5 +72,41 @@ describe('storage', () => {
   it('builds short single-line titles', () => {
     expect(titleFrom('  hello\n  world ')).toBe('hello world');
     expect(titleFrom('x'.repeat(100))).toHaveLength(58);
+  });
+});
+
+describe('withoutImages', () => {
+  it('drops screenshots from steps and image messages', () => {
+    const c = {
+      id: 'c',
+      title: 't',
+      createdAt: 1,
+      updatedAt: 1,
+      exchanges: [
+        {
+          id: 'e',
+          user: 'look',
+          steps: [
+            {
+              kind: 'tool' as const,
+              id: 's',
+              name: 'look_at_dashboard',
+              args: '{}',
+              status: 'done' as const,
+              result: 'ok',
+              image: 'data:x',
+            },
+          ],
+        },
+      ],
+      messages: [
+        { role: 'user' as const, content: 'look' },
+        { role: 'user' as const, content: [{ type: 'image_url' as const, image_url: { url: 'data:x' } }] },
+      ],
+    };
+    const out = withoutImages(c as never);
+    expect(JSON.stringify(out)).not.toContain('data:x');
+    expect(out.messages).toHaveLength(1);
+    expect(out.exchanges[0].steps[0]).toMatchObject({ result: 'ok' });
   });
 });

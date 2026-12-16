@@ -1,3 +1,5 @@
+import { capturePage } from '../../assistant/capture';
+import { Rule, parseRules } from '../../assistant/rules';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePageComponents, usePageContext, useQuestions } from '@grafana/assistant';
 import { useRestrictedGrafanaApis } from '@grafana/data';
@@ -53,18 +55,22 @@ function dashboardInfo(uid: string) {
       uid,
       getBackendSrv()
         .get(`/api/dashboards/uid/${encodeURIComponent(uid)}`, undefined, undefined, { showErrorAlert: false })
-        .then((r: { dashboard?: { title?: string; panels?: Array<{ id?: number; title?: string; panels?: unknown[] }> } }) => {
-          const panels = new Map<string, string>();
-          const walk = (list?: Array<{ id?: number; title?: string; panels?: unknown[] }>) =>
-            list?.forEach((p) => {
-              if (p.id !== undefined && p.title) {
-                panels.set(String(p.id), p.title);
-              }
-              walk(p.panels as typeof list);
-            });
-          walk(r.dashboard?.panels);
-          return { title: r.dashboard?.title, panels };
-        })
+        .then(
+          (r: {
+            dashboard?: { title?: string; panels?: Array<{ id?: number; title?: string; panels?: unknown[] }> };
+          }) => {
+            const panels = new Map<string, string>();
+            const walk = (list?: Array<{ id?: number; title?: string; panels?: unknown[] }>) =>
+              list?.forEach((p) => {
+                if (p.id !== undefined && p.title) {
+                  panels.set(String(p.id), p.title);
+                }
+                walk(p.panels as typeof list);
+              });
+            walk(r.dashboard?.panels);
+            return { title: r.dashboard?.title, panels };
+          }
+        )
         .catch(() => ({ panels: new Map<string, string>() }))
     );
   }
@@ -81,6 +87,11 @@ export async function enrichContext(ctx: PageContext | null): Promise<PageContex
     return { ...ctx, dashboardTitle: info.title, panelTitle: ctx.panelTitle ?? info.panels.get(String(ctx.panelId)) };
   }
   return { ...ctx, dashboardTitle: info.title };
+}
+
+/** The user's Grafana timezone, or the browser's ("browser"/unset). */
+function userTimezone(tz?: string): string {
+  return tz && tz !== 'browser' && tz !== 'default' ? tz : Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
 const RULES_KEY = 'rules';
@@ -100,7 +111,7 @@ export function useAssistant(opts: { trackPage: boolean }) {
   const extensions = useAssistantExtensions();
   const [assistantConfig, setAssistantConfig] = useState<AssistantConfig | null>(null);
   const [health, setHealth] = useState<Health>({ state: 'loading' });
-  const [userRules, setUserRules] = useState<string>('');
+  const [userRules, setUserRules] = useState<Rule[]>([]);
   const prefsLoaded = useRef(false);
 
   useEffect(() => {
@@ -111,7 +122,14 @@ export function useAssistant(opts: { trackPage: boolean }) {
           return;
         }
         setAssistantConfig(c);
-        setHealth(c.configured ? { state: 'ok' } : { state: 'error', message: 'No model provider key is configured. An admin can set it on the plugin’s configuration page.' });
+        setHealth(
+          c.configured
+            ? { state: 'ok' }
+            : {
+                state: 'error',
+                message: 'No model provider key is configured. An admin can set it on the plugin’s configuration page.',
+              }
+        );
         if (!store.getState().model) {
           store.setModel(c.defaultModel);
         }
@@ -119,7 +137,10 @@ export function useAssistant(opts: { trackPage: boolean }) {
           store.setEffort(c.defaultEffort);
         }
       })
-      .catch((e) => !cancelled && setHealth({ state: 'error', message: e?.message ?? 'Could not reach the assistant backend.' }));
+      .catch(
+        (e) =>
+          !cancelled && setHealth({ state: 'error', message: e?.message ?? 'Could not reach the assistant backend.' })
+      );
     return () => {
       cancelled = true;
     };
@@ -128,7 +149,7 @@ export function useAssistant(opts: { trackPage: boolean }) {
   // Per-user rules and model/effort preferences (Grafana user storage).
   useEffect(() => {
     let cancelled = false;
-    userStorage.getItem(RULES_KEY).then((r) => !cancelled && setUserRules(r ?? ''));
+    userStorage.getItem(RULES_KEY).then((r) => !cancelled && setUserRules(parseRules(r ?? '')));
     userStorage.getItem(PREFS_KEY).then((p) => {
       if (cancelled || !p) {
         return;
@@ -153,8 +174,8 @@ export function useAssistant(opts: { trackPage: boolean }) {
   }, [userStorage, store]);
 
   const saveUserRules = useCallback(
-    async (rules: string) => {
-      await userStorage.setItem(RULES_KEY, rules);
+    async (rules: Rule[]) => {
+      await userStorage.setItem(RULES_KEY, JSON.stringify(rules));
       setUserRules(rules);
     },
     [userStorage]
@@ -202,31 +223,45 @@ export function useAssistant(opts: { trackPage: boolean }) {
   const env: SendEnv = useMemo(
     () => ({
       makeDeps: async ({ model, effort, mode, skill, context }): Promise<AgentDeps> => {
+        const modelInfo = assistantConfig?.models.find((m) => m.id === model);
         const clientTools: ClientTool[] = buildClientTools({
           mutationApi,
           functions: extensions.functions,
           userStorage,
+          capture: modelInfo?.vision ? capturePage : undefined,
         });
         const allMcpTools = client ? mcp.convertToolsToOpenAI((await client.listTools()).tools) : [];
-        const mcpTools = filterToolsByAvailability(allMcpTools, await datasourceTypes(), new Set(Object.keys(config.apps ?? {})));
+        const mcpTools = filterToolsByAvailability(
+          allMcpTools,
+          await datasourceTypes(),
+          new Set(Object.keys(config.apps ?? {}))
+        );
         const clientNames = new Set(clientTools.map((t) => t.definition.function.name));
-        const tools = [...clientTools.map((t) => t.definition), ...mcpTools.filter((t) => !clientNames.has(t.function.name))];
+        const tools = [
+          ...clientTools.map((t) => t.definition),
+          ...mcpTools.filter((t) => !clientNames.has(t.function.name)),
+        ];
         const skillInfo = skill ? extensions.skills.find((s) => s.id === skill || s.title === skill) : undefined;
         const prompt = systemPrompt({
           userName: user.name || user.login,
           userRole: user.orgRole,
           now: new Date(),
-          timezone: 'Asia/Jerusalem',
+          timezone: userTimezone(user.timezone),
           mode,
           userRules,
           contributedModes: extensions.modes,
           skill: skillInfo,
           context: [...pageItems.map(formatItem), ...context],
           canEditOpenDashboard: Boolean(mutationApi && clientNames.has('dashboard_execute')),
+          canSee: clientNames.has('look_at_dashboard'),
         });
         return {
           complete: (messages, onUpdate, signal) =>
-            streamCompletion({ model, effort, messages: [{ role: 'system', content: prompt }, ...messages], tools }, onUpdate, signal),
+            streamCompletion(
+              { model, effort, messages: [{ role: 'system', content: prompt }, ...messages], tools },
+              onUpdate,
+              signal
+            ),
           callTool: async (name, args, signal) => {
             const local = clientTools.find((t) => t.definition.function.name === name);
             if (local) {
@@ -256,7 +291,7 @@ export function useAssistant(opts: { trackPage: boolean }) {
         };
       },
     }),
-    [client, mutationApi, extensions, userStorage, user, userRules, pageItems]
+    [client, mutationApi, extensions, userStorage, user, userRules, pageItems, assistantConfig]
   );
 
   const send = useCallback(
