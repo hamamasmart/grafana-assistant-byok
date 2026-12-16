@@ -1,5 +1,6 @@
 import { locationService } from '@grafana/runtime';
-import { buildClientTools, dashboardToOpen, safeGrafanaPath } from './clientTools';
+import { applyPatch, buildClientTools, dashboardToOpen, safeGrafanaPath } from './clientTools';
+import { classicToV2 } from './dashboardJson';
 
 jest.mock('@grafana/runtime', () => ({
   locationService: { push: jest.fn(), getLocation: () => ({ pathname: '/d/abc', search: '?x=1' }) },
@@ -28,18 +29,65 @@ describe('client tools', () => {
     expect(dashboardToOpen('search_dashboards', '{"uid":"x"}', '/')).toBeNull();
   });
 
-  it('exposes the Dashboard Mutation API as tools', async () => {
+  it('edits dashboards only through apply_dashboard: patches apply to the open dashboard, unsaved', async () => {
+    const openSpec = classicToV2({
+      title: 'Kit4',
+      time: { from: 'now-7d', to: 'now' },
+      panels: [
+        {
+          id: 4,
+          type: 'stat',
+          title: 'pH',
+          gridPos: { x: 0, y: 0, w: 6, h: 4 },
+          fieldConfig: { defaults: { unit: 'none' }, overrides: [] },
+        },
+      ],
+    }).spec;
     const api = {
-      getAvailableCommands: () => ['ADD_PANEL', 'LIST_PANELS'],
+      getAvailableCommands: () => ['RENDER_PLAN', 'ADD_PANEL', 'GET_SPEC', 'APPLY_SPEC'],
       getPayloadSchema: () => null,
-      execute: jest.fn(async () => ({ success: true })),
+      execute: jest.fn(async (m: { type: string }) =>
+        m.type === 'GET_SPEC' ? { success: true, data: { spec: openSpec } } : { success: true }
+      ),
     };
     const tools = buildClientTools({ mutationApi: api });
-    expect(names(tools)).toEqual(expect.arrayContaining(['dashboard_commands', 'dashboard_execute']));
-    const exec = tools.find((t) => t.definition.function.name === 'dashboard_execute')!;
-    expect((await exec.run({ command: 'ADD_PANEL', payload: { title: 'x' } }, signal)).isError).toBe(false);
-    expect(api.execute).toHaveBeenCalledWith({ type: 'ADD_PANEL', payload: { title: 'x' } });
-    expect((await exec.run({ command: 'DROP_ALL' }, signal)).isError).toBe(true);
+    expect(names(tools)).toEqual(expect.arrayContaining(['apply_dashboard', 'get_open_dashboard']));
+    expect(names(tools)).not.toContain('dashboard_execute');
+    expect(names(tools)).not.toContain('dashboard_commands');
+
+    const read = tools.find((t) => t.definition.function.name === 'get_open_dashboard')!;
+    expect(JSON.parse((await read.run({}, signal)).text).panels[0]).toMatchObject({ id: 4, title: 'pH' });
+
+    const apply = tools.find((t) => t.definition.function.name === 'apply_dashboard')!;
+    const result = await apply.run(
+      { operations: [{ op: 'replace', path: '/panels/id=4/fieldConfig/defaults/unit', value: 'percent' }] },
+      signal
+    );
+    expect(result.isError).toBe(false);
+    const applied = api.execute.mock.calls
+      .map((c) => c[0] as { type: string; payload: { spec: Record<string, any> } })
+      .find((m) => m.type === 'APPLY_SPEC')!;
+    expect(applied.payload.spec.elements['panel-4'].spec.vizConfig.spec.fieldConfig.defaults.unit).toBe('percent');
+    expect(applied.payload.spec.title).toBe('Kit4');
+    expect(locationService.push).not.toHaveBeenCalledWith('/dashboard/new');
+    expect(
+      (await apply.run({ operations: [{ op: 'replace', path: '/panels/id=99/title', value: 'x' }] }, signal)).isError
+    ).toBe(true);
+  });
+
+  it('applies JSON Patch with id selectors', () => {
+    const doc = {
+      panels: [
+        { id: 1, title: 'a' },
+        { id: 2, title: 'b' },
+      ],
+    };
+    expect(applyPatch(doc, [{ op: 'replace', path: '/panels/id=2/title', value: 'B' }]).panels[1].title).toBe('B');
+    expect(applyPatch(doc, [{ op: 'add', path: '/panels/-', value: { id: 3 } }]).panels).toHaveLength(3);
+    expect(applyPatch(doc, [{ op: 'remove', path: '/panels/id=1' }]).panels.map((p: { id: number }) => p.id)).toEqual([
+      2,
+    ]);
+    expect(doc.panels).toHaveLength(2);
   });
 
   it('calls functions other plugins expose', async () => {
@@ -89,11 +137,8 @@ describe('client tools', () => {
       execute: jest.fn(async () => ({ success: true })),
     };
     const tools = buildClientTools({ mutationApi: api });
-    const list = tools.find((t) => t.definition.function.name === 'dashboard_commands')!;
-    expect((await list.run({}, signal)).text).toContain('No dashboard is open');
-    const exec = tools.find((t) => t.definition.function.name === 'dashboard_execute')!;
-    expect((await exec.run({ command: 'RENDER_PLAN', payload: {} }, signal)).isError).toBe(true);
-    expect(api.execute).not.toHaveBeenCalled();
+    const read = tools.find((t) => t.definition.function.name === 'get_open_dashboard')!;
+    expect((await read.run({}, signal)).text).toContain('No dashboard is open');
 
     const apply = tools.find((t) => t.definition.function.name === 'apply_dashboard')!;
     setTimeout(() => (mounted = true), 50);

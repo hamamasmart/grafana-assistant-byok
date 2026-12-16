@@ -88,4 +88,41 @@ describe('dashboard JSON conversion', () => {
     expect(Object.keys(spec.elements)).toEqual(['panel-1', 'panel-2']);
     expect(warnings[0]).toContain('"v" of type "adhoc"');
   });
+
+  it('round-trips variables through classic templating', () => {
+    const vars = {
+      title: 'v',
+      panels: [],
+      templating: {
+        list: [
+          {
+            type: 'custom',
+            name: 'probe',
+            query: 'do1,do2',
+            current: { text: 'do1', value: 'do1' },
+            multi: true,
+            includeAll: false,
+          },
+          {
+            type: 'query',
+            name: 'sensor',
+            datasource: { uid: 'pg' },
+            query: { rawSql: 'select external_id from sensors' },
+            refresh: 1,
+            sort: 1,
+          },
+        ],
+      },
+    };
+    const { spec } = classicToV2(vars, typeOf);
+    expect(spec.variables.map((v: { kind: string }) => v.kind)).toEqual(['CustomVariable', 'QueryVariable']);
+    const back = v2ToClassic(spec);
+    expect(back.templating.list[0]).toMatchObject({ type: 'custom', name: 'probe', query: 'do1,do2', multi: true });
+    expect(back.templating.list[1]).toMatchObject({
+      type: 'query',
+      datasource: { type: 'grafana-postgresql-datasource', uid: 'pg' },
+      sort: 1,
+    });
+    expect(classicToV2(back, typeOf).spec.variables).toEqual(spec.variables);
+  });
 });

@@ -480,7 +480,7 @@ export function useAssistant(opts: { trackPage: boolean }) {
           contributedModes: extensions.modes,
           skill: skillInfo,
           context: [...pageItems.map(formatItem), ...context],
-          canEditOpenDashboard: Boolean(mutationApi && clientNames.has('dashboard_execute')),
+          canEditOpenDashboard: Boolean(mutationApi && clientNames.has('apply_dashboard')),
           canSee: clientNames.has('look_at_dashboard'),
         });
         // Fixed part of every request; the conversation gets what's left.

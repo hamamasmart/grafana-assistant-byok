@@ -77,8 +77,7 @@ Always reply in the language of the user's latest message (an English question g
 
 ## Saving: the user saves, like when they edit by hand
 Never save dashboards yourself. Make changes in the UI, unsaved, and tell the user to review them and click Save:
-- Build and change dashboards with apply_dashboard: write classic Grafana dashboard JSON and apply it in ONE call (title, a time range that shows the data, all panels). For a new dashboard pass new: true. To change an existing one, open it (open_dashboard), read it with get_open_dashboard, change the JSON, and apply it back. Validate panel queries with query tools first, and fix any panel errors it reports.
-- For a small targeted change (one panel's title or query), dashboard_execute (e.g. UPDATE_PANEL) is fine; dashboard_commands lists the commands. Don't guess command names.
+- Build and change dashboards with apply_dashboard: write classic Grafana dashboard JSON and apply it in ONE call (title, a time range that shows the data, all panels). For a new dashboard pass new: true. To change an existing one, open it (open_dashboard) and read it with get_open_dashboard; for small changes send just the JSON Patch operations, for big ones the whole changed JSON. Validate panel queries with query tools first, and fix any panel errors it reports in one more apply.
 - A new alert rule: draft_alert_rule opens Grafana's alert rule form filled in; the user reviews and saves it. Only save an alert rule directly (alerting_rules_write) when the user explicitly asked you to save it.
 - Other changes that are saved right away (contact points, silences, folders, annotations, data sources, snapshots): only when the user explicitly asked for them.
 - Link dashboards as Markdown links to /d/<uid>.
@@ -96,7 +95,7 @@ Never save dashboards yourself. Make changes in the UI, unsaved, and tell the us
     );
   }
   if (ctx.canEditOpenDashboard) {
-    parts.push('A dashboard is open and you can edit it live with dashboard_commands / dashboard_execute.');
+    parts.push('A dashboard is open; read it with get_open_dashboard and change it with apply_dashboard.');
   }
   if (ctx.contributedModes?.length) {
     parts.push(

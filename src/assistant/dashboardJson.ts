@@ -448,11 +448,65 @@ export function v2ToClassic(spec: Json): Json {
     ...(layout.kind && layout.kind !== 'GridLayout' && layout.kind !== 'RowsLayout'
       ? { _layoutNote: `This dashboard uses a ${layout.kind}; applying it back converts it to a grid layout.` }
       : {}),
-    ...((spec.variables ?? []).length
-      ? {
-          _variablesNote:
-            'Variables are not shown here; edit them with dashboard_execute (LIST_VARIABLES, UPDATE_VARIABLE).',
-        }
-      : {}),
+    ...((spec.variables ?? []).length ? { templating: { list: (spec.variables ?? []).map(classicVariable) } } : {}),
   };
+}
+
+const HIDE = { dontHide: 0, hideLabel: 1, hideVariable: 2 } as Record<string, number>;
+const SORT = [
+  'disabled',
+  'alphabeticalAsc',
+  'alphabeticalDesc',
+  'numericalAsc',
+  'numericalDesc',
+  'alphabeticalCaseInsensitiveAsc',
+  'alphabeticalCaseInsensitiveDesc',
+];
+const TYPES: Record<string, string> = {
+  QueryVariable: 'query',
+  CustomVariable: 'custom',
+  ConstantVariable: 'constant',
+  TextVariable: 'textbox',
+  DatasourceVariable: 'datasource',
+  IntervalVariable: 'interval',
+};
+
+/** A v2 variable as classic templating JSON (the inverse of variable()). */
+function classicVariable(v: Json): Json {
+  const s = v.spec ?? {};
+  const out: Json = {
+    type: TYPES[v.kind] ?? v.kind,
+    name: s.name,
+    ...(s.label ? { label: s.label } : {}),
+    hide: HIDE[s.hide] ?? 0,
+    ...(s.description ? { description: s.description } : {}),
+    ...(s.current ? { current: s.current } : {}),
+    ...(s.options ? { options: s.options } : {}),
+    ...(s.multi !== undefined ? { multi: s.multi } : {}),
+    ...(s.includeAll !== undefined ? { includeAll: s.includeAll } : {}),
+    ...(s.allValue ? { allValue: s.allValue } : {}),
+  };
+  if (v.kind === 'QueryVariable') {
+    const q = s.query ?? {};
+    out.datasource = {
+      ...(q.group ? { type: q.group } : {}),
+      ...(q.datasource?.name ? { uid: q.datasource.name } : {}),
+    };
+    out.query = q.spec ?? {};
+    out.refresh = s.refresh === 'onTimeRangeChanged' ? 2 : 1;
+    out.regex = s.regex ?? '';
+    out.sort = Math.max(0, SORT.indexOf(s.sort ?? 'disabled'));
+    if (s.definition) {
+      out.definition = s.definition;
+    }
+  } else if (v.kind === 'DatasourceVariable') {
+    out.query = s.pluginId ?? '';
+    out.regex = s.regex ?? '';
+  } else {
+    out.query = s.query ?? '';
+    if (v.kind === 'IntervalVariable') {
+      Object.assign(out, { auto: s.auto, auto_min: s.auto_min, auto_count: s.auto_count });
+    }
+  }
+  return out;
 }

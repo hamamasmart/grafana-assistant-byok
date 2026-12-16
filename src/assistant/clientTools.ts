@@ -180,8 +180,8 @@ function navigationTools(api?: DashboardMutationAPI): ClientTool[] {
         if (!api) {
           return ok(`Opened dashboard ${args.uid}`);
         }
-        const cmds = await waitForDashboard(api, signal);
-        return ok(`Opened dashboard ${args.uid}.\n${commandList(api, cmds)}`);
+        await waitForDashboard(api, signal);
+        return ok(`Opened dashboard ${args.uid}. Read it with get_open_dashboard before changing it.`);
       },
     },
     {
@@ -232,105 +232,8 @@ export async function waitForDashboard(api: DashboardMutationAPI, signal: AbortS
   return liveCommands(api);
 }
 
-function firstSentence(text: unknown): string {
-  if (typeof text !== 'string') {
-    return '';
-  }
-  const t = text.replace(/\s+/g, ' ').trim();
-  const m = t.match(/^.{20,220}?[.!?](\s|$)/);
-  return (m ? m[0] : t.slice(0, 220)).trim();
-}
-
-function commandList(api: DashboardMutationAPI, cmds: string[]): string {
-  if (cmds.length === 0) {
-    return 'No dashboard is open, so there is nothing to edit live. Open one with open_dashboard, or create one with apply_dashboard (new: true).';
-  }
-  const lines = cmds.map((c) => {
-    const schema = payloadJsonSchema(api.getPayloadSchema(c)) as { description?: string };
-    const d = firstSentence(schema?.description);
-    return `- ${c}${d ? `: ${d}` : ''}`;
-  });
-  return `Commands available on the open dashboard (get a payload schema with dashboard_commands before first use):\n${lines.join('\n')}`;
-}
-
 function mutationTools(api: DashboardMutationAPI, typeOf: DatasourceTypeOf = () => undefined): ClientTool[] {
-  return [
-    {
-      definition: {
-        type: 'function',
-        function: {
-          name: 'dashboard_commands',
-          description:
-            'Live-editing commands of the dashboard open on screen (Grafana Dashboard Mutation API). Without arguments: lists the commands available right now with what they do. With `commands`: returns their payload JSON Schemas. Call it before using a command for the first time.',
-          parameters: {
-            type: 'object',
-            properties: {
-              commands: { type: 'array', items: { type: 'string' }, description: 'Command names (optional).' },
-            },
-          },
-        },
-      },
-      run: async (args) => {
-        const cmds = liveCommands(api);
-        const names = Array.isArray(args.commands) ? args.commands.map((c) => String(c).toUpperCase()) : [];
-        if (names.length === 0) {
-          return ok(commandList(api, cmds));
-        }
-        const out: Record<string, unknown> = {};
-        for (const n of names) {
-          out[n] = cmds.includes(n)
-            ? payloadJsonSchema(api.getPayloadSchema(n))
-            : `not available here. Available: ${cmds.join(', ') || 'none (no dashboard open)'}`;
-        }
-        return ok(stringify(out));
-      },
-    },
-    {
-      definition: {
-        type: 'function',
-        function: {
-          name: 'dashboard_execute',
-          description:
-            'Run one live-editing command on the dashboard open on screen; changes show immediately and stay unsaved (the user saves). Typical commands: GET_SPEC (the whole dashboard), APPLY_SPEC (replace it in one go), UPDATE_DASHBOARD_SETTINGS (title, description, tags, time range via timeSettings {from, to}), ADD_PANEL, UPDATE_PANEL, REMOVE_PANEL, GET_PANEL_ERRORS, START_BATCH/END_BATCH, UNDO. The exact list depends on the open dashboard: see dashboard_commands. Be efficient: build or rework a dashboard with one GET_SPEC and one APPLY_SPEC rather than many small commands.',
-          parameters: {
-            type: 'object',
-            properties: { command: { type: 'string' }, payload: { type: 'object' } },
-            required: ['command'],
-          },
-        },
-      },
-      run: async (args) => {
-        const command = String(args.command ?? '').toUpperCase();
-        const cmds = liveCommands(api);
-        if (HIDDEN_COMMANDS.has(command)) {
-          return fail(
-            'Planning previews are not used here: edit the dashboard directly (APPLY_SPEC, ADD_PANEL, UPDATE_DASHBOARD_SETTINGS…).'
-          );
-        }
-        if (command === 'DASHBOARD_COMMANDS') {
-          return fail(
-            'dashboard_commands is a separate tool, not a command: call the dashboard_commands tool to list commands or get their schemas.'
-          );
-        }
-        if (!cmds.includes(command)) {
-          return fail(`Unknown or unavailable command "${command}". ${commandList(api, cmds)}`);
-        }
-        // Edits stay unsaved: the user saves with Grafana's Save button.
-        if (/SAVE|PUBLISH|DELETE_DASHBOARD/i.test(command)) {
-          return fail(
-            'The assistant does not save dashboards. Leave the changes unsaved and tell the user to save with the Save button.'
-          );
-        }
-        try {
-          const result = await api.execute({ type: command, payload: args.payload ?? {} });
-          return ok(stringify(result ?? 'done'));
-        } catch (e) {
-          return fail(e instanceof Error ? e.message : String(e));
-        }
-      },
-    },
-    ...dashboardJsonTools(api, typeOf),
-  ];
+  return dashboardJsonTools(api, typeOf);
 }
 
 function functionTools(namespaces: FunctionNamespace[]): ClientTool[] {
@@ -557,24 +460,52 @@ function dashboardJsonTools(api: DashboardMutationAPI, typeOf: DatasourceTypeOf)
         function: {
           name: 'apply_dashboard',
           description:
-            "Create or change a dashboard in ONE call from classic Grafana dashboard JSON (the format of Grafana's dashboard API): title, description, tags, time {from, to}, refresh, panels [{id, type, title, gridPos {x, y, w, h} (24 columns), datasource {type, uid}, targets [...], fieldConfig {defaults {unit, ...}, overrides}, options, transformations}], rows as panels of type \"row\". With new: true it opens a new dashboard first; otherwise it replaces the dashboard open on screen (read it first with get_open_dashboard and keep what you weren't asked to change). The result is live and UNSAVED: the user reviews it and saves with Grafana's Save button. Returns panel errors, if any.",
+            'Create or change a dashboard in ONE call. Either `dashboard`: classic Grafana dashboard JSON (the format of Grafana\'s dashboard API): title, description, tags, time {from, to}, refresh, panels [{id, type, title, gridPos {x, y, w, h} (24 columns), datasource {type, uid}, targets [...], fieldConfig {defaults {unit, ...}, overrides}, options, transformations}], rows as panels of type "row". With new: true it opens a new dashboard first; otherwise it replaces the dashboard open on screen (read it first with get_open_dashboard and keep what you weren\'t asked to change). Or, for small changes to the open dashboard, `operations`: a list of JSON Patch operations on its classic JSON (as returned by get_open_dashboard), e.g. {op: "replace", path: "/panels/id=4/fieldConfig/defaults/unit", value: "percent"}; "id=N" selects the panel with that id, "-" appends. The result is live and UNSAVED: the user reviews it and saves with Grafana\'s Save button. Returns panel errors, if any.',
           parameters: {
             type: 'object',
             properties: {
               dashboard: { type: 'object', description: 'Classic dashboard JSON (no uid/version needed).' },
+              operations: {
+                type: 'array',
+                description: 'JSON Patch operations on the open dashboard (instead of dashboard).',
+                items: {
+                  type: 'object',
+                  properties: {
+                    op: { type: 'string', enum: ['add', 'replace', 'remove'] },
+                    path: { type: 'string' },
+                    value: {},
+                  },
+                  required: ['op', 'path'],
+                },
+              },
               new: { type: 'boolean', description: 'Open a new dashboard and build it there.' },
             },
-            required: ['dashboard'],
           },
         },
       },
       run: async (args, signal) => {
-        const dash = args.dashboard;
+        let dash = args.dashboard as Record<string, any> | undefined;
+        if (Array.isArray(args.operations) && !dash) {
+          if (!liveCommands(api).includes('GET_SPEC')) {
+            return fail('No dashboard is open to patch. Open it with open_dashboard first.');
+          }
+          const current = await run(api, 'GET_SPEC');
+          if (!current.success || !current.data?.spec) {
+            return fail(current.error ?? 'Could not read the open dashboard.');
+          }
+          try {
+            dash = applyPatch(v2ToClassic(current.data.spec), args.operations as PatchOp[]);
+          } catch (e) {
+            return fail(
+              `${e instanceof Error ? e.message : String(e)}. Read the dashboard with get_open_dashboard to check the paths.`
+            );
+          }
+        }
         if (!dash || typeof dash !== 'object' || Array.isArray(dash)) {
-          return fail('dashboard (classic dashboard JSON object) is required.');
+          return fail('Pass dashboard (classic dashboard JSON) or operations (JSON Patch on the open dashboard).');
         }
         let cmds = liveCommands(api);
-        const isNew = Boolean(args.new) || !cmds.includes('APPLY_SPEC');
+        const isNew = Boolean(args.new) || (!Array.isArray(args.operations) && !cmds.includes('APPLY_SPEC'));
         if (isNew) {
           goTo('/dashboard/new');
           cmds = await waitForDashboard(api, signal);
@@ -590,7 +521,7 @@ function dashboardJsonTools(api: DashboardMutationAPI, typeOf: DatasourceTypeOf)
           try {
             const current = await run(api, 'GET_SPEC');
             const cur = current.data?.spec;
-            if (cur && !(dash as Record<string, any>).templating) {
+            if (cur && !dash.templating) {
               spec.variables = cur.variables ?? [];
             }
             if (cur?.annotations?.length) {
@@ -616,7 +547,7 @@ function dashboardJsonTools(api: DashboardMutationAPI, typeOf: DatasourceTypeOf)
           `Applied "${spec.title}" (${panels} panels, time ${spec.timeSettings.from} to ${spec.timeSettings.to}). It is UNSAVED: tell the user to review it and click Save.`,
           ...warnings.map((w) => `Warning: ${w}`),
         ];
-        if (cmds.includes('GET_PANEL_ERRORS')) {
+        if (liveCommands(api).includes('GET_PANEL_ERRORS')) {
           await new Promise((r) => setTimeout(r, 2500));
           try {
             const errs = await run(api, 'GET_PANEL_ERRORS');
@@ -659,4 +590,71 @@ function dashboardJsonTools(api: DashboardMutationAPI, typeOf: DatasourceTypeOf)
       },
     },
   ];
+}
+
+export interface PatchOp {
+  op: 'add' | 'replace' | 'remove';
+  path: string;
+  value?: unknown;
+}
+
+/** JSON Patch (add/replace/remove) with "id=N" path segments selecting array items by id. */
+export function applyPatch<T>(doc: T, ops: PatchOp[]): T {
+  const out = JSON.parse(JSON.stringify(doc));
+  for (const op of ops) {
+    const parts = String(op.path ?? '')
+      .split('/')
+      .slice(1)
+      .map((p) => p.replace(/~1/g, '/').replace(/~0/g, '~'));
+    if (parts.length === 0) {
+      throw new Error(`Invalid path "${op.path}"`);
+    }
+    let parent: any = out;
+    const resolve = (container: any, key: string) => {
+      if (Array.isArray(container)) {
+        const m = key.match(/^id=(.+)$/);
+        if (m) {
+          const idx = container.findIndex((x) => x && String(x.id) === m[1]);
+          if (idx === -1) {
+            throw new Error(`No item with id ${m[1]} at "${op.path}"`);
+          }
+          return idx;
+        }
+        if (key === '-') {
+          return container.length;
+        }
+        const idx = Number(key);
+        if (!Number.isInteger(idx)) {
+          throw new Error(`"${key}" is not an array index in "${op.path}"`);
+        }
+        return idx;
+      }
+      return key;
+    };
+    for (const key of parts.slice(0, -1)) {
+      const k = resolve(parent, key);
+      if (parent[k] === undefined || parent[k] === null) {
+        if (op.op === 'remove') {
+          throw new Error(`Path not found: "${op.path}"`);
+        }
+        parent[k] = {};
+      }
+      parent = parent[k];
+    }
+    const last = resolve(parent, parts[parts.length - 1]);
+    if (op.op === 'remove') {
+      if (Array.isArray(parent)) {
+        parent.splice(Number(last), 1);
+      } else {
+        delete parent[last];
+      }
+    } else if (op.op === 'add' && Array.isArray(parent)) {
+      parent.splice(Number(last), 0, op.value);
+    } else if (op.op === 'add' || op.op === 'replace') {
+      parent[last] = op.value;
+    } else {
+      throw new Error(`Unsupported op "${(op as PatchOp).op}"`);
+    }
+  }
+  return out;
 }
