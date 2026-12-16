@@ -453,6 +453,9 @@ async function waitForForm(
     if (form) {
       return form;
     }
+    if (pageCrashed()) {
+      return null;
+    }
     await new Promise<void>((resolve, reject) => {
       const t = setTimeout(resolve, 250);
       signal.addEventListener('abort', () => {
@@ -502,8 +505,69 @@ async function fillAndKeep(
   return false;
 }
 
+/** Grafana's error page ("An unexpected error happened") replaced the page. */
+export function pageCrashed(): boolean {
+  return Array.from(document.querySelectorAll('h1, h2, h3')).some((h) =>
+    /an unexpected error happened/i.test(h.textContent ?? '')
+  );
+}
+
+const PAGE_CRASHED =
+  'Grafana\'s page failed with an error for these values (it shows "An unexpected error happened"). Check the arguments, e.g. each query\'s relativeTimeRange {from, to} in seconds, and try again.';
+
 const FORM_FAILED =
   "The form is open, but its fields couldn't be filled in automatically. Tell the user exactly which fields to change.";
+
+const EXPRESSION_TYPES = new Set(['math', 'reduce', 'resample', 'classic_conditions', 'threshold', 'sql']);
+
+function seconds(v: unknown, fallback: number): number {
+  if (typeof v === 'number' && Number.isFinite(v)) {
+    return v;
+  }
+  if (typeof v === 'string') {
+    if (/^\d+$/.test(v.trim())) {
+      return Number(v);
+    }
+    const ms = durationMs(v.replace(/^now-?/, ''));
+    if (ms !== undefined) {
+      return ms / 1000;
+    }
+  }
+  return fallback;
+}
+
+/**
+ * Rule queries as Grafana's form expects them. Grafana's form crashes on a
+ * relativeTimeRange without `to` (models often leave it out), so time ranges
+ * get both numbers; expressions get the "__expr__" data source.
+ */
+export function normalizeRuleQueries(data: unknown[]): Args[] {
+  return data
+    .filter((q): q is Args => Boolean(q) && typeof q === 'object')
+    .map((q, i) => {
+      const refId = typeof q.refId === 'string' && q.refId ? q.refId : String.fromCharCode(65 + i);
+      const model = q.model && typeof q.model === 'object' ? { ...q.model, refId } : { refId };
+      const isExpr = q.datasourceUid === '__expr__' || (!q.datasourceUid && EXPRESSION_TYPES.has(model.type));
+      const out: Args = { ...q, refId, model, ...(isExpr ? { datasourceUid: '__expr__' } : {}) };
+      const range = q.relativeTimeRange;
+      if (range && typeof range === 'object') {
+        out.relativeTimeRange = { from: seconds(range.from, isExpr ? 0 : 600), to: seconds(range.to, 0) };
+      } else if (!isExpr) {
+        out.relativeTimeRange = { from: 600, to: 0 };
+      } else {
+        delete out.relativeTimeRange;
+      }
+      return out;
+    });
+}
+
+async function folderTitle(uid: string): Promise<string> {
+  const r = await fetch(`/api/folders/${encodeURIComponent(uid)}`, { credentials: 'same-origin' }).catch(() => null);
+  const body = r?.ok ? await r.json().catch(() => null) : null;
+  return typeof body?.title === 'string' ? body.title : '';
+}
+
+const formFailed = () => fail(pageCrashed() ? PAGE_CRASHED : FORM_FAILED);
 
 /** Form field values for the friendly change arguments (shared with draft_alert_rule). */
 export function ruleFormChanges(args: Record<string, unknown>, current?: Record<string, any>): Record<string, unknown> {
@@ -514,7 +578,7 @@ export function ruleFormChanges(args: Record<string, unknown>, current?: Record<
     }
   };
   set('name', args.title);
-  set('queries', Array.isArray(args.data) && args.data.length ? args.data : undefined);
+  set('queries', Array.isArray(args.data) && args.data.length ? normalizeRuleQueries(args.data) : undefined);
   set('condition', args.condition);
   if (typeof args.folder_uid === 'string' && args.folder_uid) {
     out.folder = { uid: args.folder_uid, title: String(args.folder_title ?? '') };
@@ -911,6 +975,10 @@ function alertRuleTools(): ClientTool[] {
         if (!Array.isArray(args.data) || args.data.length === 0 || typeof args.title !== 'string') {
           return fail('title, data (non-empty array) and condition are required.');
         }
+        if (typeof args.folder_uid === 'string' && args.folder_uid && !args.folder_title) {
+          // The form shows the folder by the title it is given.
+          args = { ...args, folder_title: await folderTitle(args.folder_uid) };
+        }
         if (!(await navigate(alertDraftUrl(args), signal))) {
           return fail(BLOCKED);
         }
@@ -918,8 +986,11 @@ function alertRuleTools(): ClientTool[] {
           (v) => isRuleForm(v) && locationService.getLocation().pathname.startsWith('/alerting/new'),
           signal
         );
+        if (!form) {
+          return formFailed();
+        }
         // The URL prefill is official; if a Grafana version ignores it, fill the form instead.
-        if (form && form.getValues('name') !== args.title) {
+        if (form.getValues('name') !== args.title) {
           await fillAndKeep(() => findForm(isRuleForm), form, ruleFormChanges(args, form.getValues()), signal);
         }
         return ok(
@@ -953,11 +1024,11 @@ function alertRuleTools(): ClientTool[] {
           (!saved?.title || v.name === saved.title || v.uid === args.uid);
         const form = await waitForForm(isThisRule, signal);
         if (!form) {
-          return fail(FORM_FAILED);
+          return formFailed();
         }
         const changes = ruleFormChanges(args, form.getValues());
         if (!(await fillAndKeep(() => findForm(isRuleForm), form, changes, signal))) {
-          return fail(FORM_FAILED);
+          return formFailed();
         }
         return ok(
           `Opened the edit form of alert rule ${args.uid} with ${Object.keys(changes).join(', ') || 'no'} changes. ${UNSAVED}`
@@ -1048,7 +1119,7 @@ function contactPointTools(): ClientTool[] {
         }
         const form = await waitForForm((v) => isContactPointForm(v) && !v.name, signal);
         if (!form) {
-          return fail(FORM_FAILED);
+          return formFailed();
         }
         // The new form starts with one empty email integration: replace it.
         await fillAndKeep(
@@ -1083,7 +1154,7 @@ function contactPointTools(): ClientTool[] {
         }
         const form = await waitForForm((v) => isContactPointForm(v) && v.name === args.name, signal);
         if (!form) {
-          return fail(FORM_FAILED);
+          return formFailed();
         }
         const changes: Args = {};
         if (typeof args.new_name === 'string' && args.new_name) {
@@ -1154,7 +1225,7 @@ function silenceTools(): ClientTool[] {
     }
     const form = await waitForForm((v) => isSilenceForm(v) && (v.id ?? '') === id, signal);
     if (!form) {
-      return fail(FORM_FAILED);
+      return formFailed();
     }
     const changes = silenceChanges(args);
     await fillAndKeep(() => findForm(isSilenceForm), form, changes, signal);

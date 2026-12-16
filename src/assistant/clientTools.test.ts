@@ -8,6 +8,7 @@ import {
   exploreUrl,
   mergeIntegrations,
   neutralThresholds,
+  normalizeRuleQueries,
   silenceChanges,
   ruleFormChanges,
   safeGrafanaPath,
@@ -293,5 +294,21 @@ describe('client tools', () => {
     expect(dash.panels[2].fieldConfig).toBeUndefined();
     expect(dash.panels[3].panels[0].fieldConfig.defaults.thresholds).toEqual(neutral);
     expect(dash.panels[4].fieldConfig).toBeUndefined();
+  });
+
+  it('completes alert rule queries so the Grafana form accepts them', () => {
+    const q = normalizeRuleQueries([
+      { refId: 'A', datasourceUid: 'prom', relativeTimeRange: { from: 600 }, model: { expr: 'up' } },
+      { refId: 'B', model: { type: 'reduce', expression: 'A' } },
+      { datasourceUid: 'prom', relativeTimeRange: { from: '1h', to: '0' }, model: {} },
+      { refId: 'D', datasourceUid: 'prom', model: { expr: 'up' } },
+    ]);
+    expect(q[0].relativeTimeRange).toEqual({ from: 600, to: 0 });
+    expect(q[0].model.refId).toBe('A');
+    expect(q[1].datasourceUid).toBe('__expr__');
+    expect(q[1].relativeTimeRange).toBeUndefined();
+    expect(q[2].refId).toBe('C');
+    expect(q[2].relativeTimeRange).toEqual({ from: 3600, to: 0 });
+    expect(q[3].relativeTimeRange).toEqual({ from: 600, to: 0 });
   });
 });
