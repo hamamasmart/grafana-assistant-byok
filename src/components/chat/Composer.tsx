@@ -56,8 +56,11 @@ function Picker({
   label,
   disabled,
   shrink = 1,
+  iconOnlyWhenNarrow,
 }: {
   shrink?: number;
+  /** In a narrow composer show only the icon (the tooltip names the value). */
+  iconOnlyWhenNarrow?: boolean;
   icon: IconName;
   options: Option[];
   value?: string;
@@ -95,7 +98,7 @@ function Picker({
         onClick={(e) => e.stopPropagation()}
       >
         <Icon name={icon} size="sm" />
-        <span className={styles.pickerText}>{current.label}</span>
+        <span className={cx(styles.pickerText, iconOnlyWhenNarrow && styles.narrowHidden)}>{current.label}</span>
         <Icon name="angle-down" size="sm" />
       </button>
     </Dropdown>
@@ -176,6 +179,7 @@ export function Composer(props: Props) {
                 icon="layer-group"
                 label="Mode"
                 shrink={2}
+                iconOnlyWhenNarrow
                 options={props.modes}
                 value={props.mode}
                 onChange={props.onModeChange}
@@ -286,7 +290,17 @@ const getStyles = (theme: GrafanaTheme2) => ({
     maxHeight: MAX_HEIGHT,
     '&::placeholder': { color: theme.colors.text.disabled },
   }),
-  toolbar: css({ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: theme.spacing(1) }),
+  toolbar: css({
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing(1),
+    containerType: 'inline-size',
+    containerName: 'composer-toolbar',
+  }),
+  narrowHidden: css({
+    '@container composer-toolbar (max-width: 480px)': { display: 'none' },
+  }),
   pickers: css({
     display: 'flex',
     flex: 1,
@@ -301,7 +315,7 @@ const getStyles = (theme: GrafanaTheme2) => ({
     alignItems: 'center',
     gap: theme.spacing(0.5),
     height: 26,
-    maxWidth: 150,
+    maxWidth: 220,
     flexShrink: 1,
     minWidth: 0,
     padding: theme.spacing(0, 0.5),
