@@ -1,4 +1,4 @@
-import { AgentDeps, ChatMessage } from '../assistant/agent';
+import { AgentDeps, ChatMessage, STOPPED_NOTE } from '../assistant/agent';
 import { ChatStore } from './chatStore';
 
 class MemoryStorage {
@@ -39,7 +39,13 @@ function fakeEnv() {
   return { env: { makeDeps: async () => deps }, seen };
 }
 
-const panel = { kind: 'panel' as const, dashboardUid: 'u1', dashboardTitle: 'Avocado', panelId: 3, panelTitle: 'Current Lux' };
+const panel = {
+  kind: 'panel' as const,
+  dashboardUid: 'u1',
+  dashboardTitle: 'Avocado',
+  panelId: 3,
+  panelTitle: 'Current Lux',
+};
 
 describe('ChatStore', () => {
   let store: ChatStore;
@@ -81,7 +87,7 @@ describe('ChatStore', () => {
     expect(seen[2].map((m) => m.content)).toEqual(['first', 'answer 1', 'second']);
   });
 
-  it('stops a reply and keeps the history unchanged', async () => {
+  it('stops a reply and keeps what was asked, for the next message', async () => {
     const env = {
       makeDeps: async (): Promise<AgentDeps> => ({
         complete: (_m, _u, signal) =>
@@ -96,7 +102,10 @@ describe('ChatStore', () => {
     await done;
     const { current } = store.getState();
     expect(current.exchanges[0].error).toBe('Stopped.');
-    expect(current.messages).toEqual([]);
+    expect(current.messages).toEqual([
+      { role: 'user', content: 'slow question' },
+      { role: 'assistant', content: STOPPED_NOTE },
+    ]);
   });
 
   it('keeps a pinned panel context while the user stays on its dashboard', () => {
@@ -121,7 +130,10 @@ describe('ChatStore', () => {
     await new Promise((r) => setTimeout(r, 0));
     await new Promise((r) => setTimeout(r, 0));
     expect(seen).toHaveLength(1);
-    expect(store.getState().current.exchanges[0]).toMatchObject({ user: 'Explain this alert', origin: 'grafana/alerting' });
+    expect(store.getState().current.exchanges[0]).toMatchObject({
+      user: 'Explain this alert',
+      origin: 'grafana/alerting',
+    });
 
     store.open({ requestId: 'r1', prompt: 'Explain this alert' }, env);
     expect(seen).toHaveLength(1);
@@ -141,7 +153,10 @@ describe('ChatStore', () => {
     await store.send('first', env);
     const id = store.getState().current.id;
     store.newChat();
-    const item = { node: { id: 'ds-1', name: 'Hamama Sensors', navigable: false, data: { type: 'datasource', data: { uid: 'x' } } }, occurrences: [] };
+    const item = {
+      node: { id: 'ds-1', name: 'Hamama Sensors', navigable: false, data: { type: 'datasource', data: { uid: 'x' } } },
+      occurrences: [],
+    };
     store.open({ requestId: 'r4', chatId: id, context: [item], autoSend: false, prompt: 'more' }, env);
     expect(store.getState().current.id).toBe(id);
     expect(store.getState().attached.map((i) => i.node.id)).toEqual(['ds-1']);
@@ -161,12 +176,22 @@ describe('ChatStore', () => {
     const { env, seen } = fakeEnv();
     await store.send('first', env);
     await store.send('second', env);
-    const compact = jest.fn(async (c: { messages: ChatMessage[] }) => ({ summary: '- asked first', upTo: 2, at: 1, tokensBefore: 10 }));
+    const compact = jest.fn(async (c: { messages: ChatMessage[] }) => ({
+      summary: '- asked first',
+      upTo: 2,
+      at: 1,
+      tokensBefore: 10,
+    }));
     await store.send('third', { ...env, compact } as never);
     expect(compact).toHaveBeenCalledTimes(1);
     const sent = seen[2];
     expect(sent[0]).toMatchObject({ role: 'user', content: expect.stringContaining('- asked first') });
-    expect(sent.map((m) => m.content)).toEqual([expect.stringContaining('- asked first'), 'second', 'answer 2', 'third']);
+    expect(sent.map((m) => m.content)).toEqual([
+      expect.stringContaining('- asked first'),
+      'second',
+      'answer 2',
+      'third',
+    ]);
     const current = store.getState().current;
     expect(current.messages).toHaveLength(6);
     expect(current.compaction?.upTo).toBe(2);

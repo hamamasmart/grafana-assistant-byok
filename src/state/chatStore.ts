@@ -5,7 +5,7 @@
 import { COMPACT_STEP, Compaction, modelHistory } from '../assistant/compaction';
 import { useSyncExternalStore } from 'react';
 import { ACTIVE_CHAT_ID_KEY } from '../constants';
-import { ChatMessage, Step, runAgent, AgentDeps } from '../assistant/agent';
+import { ChatMessage, Step, StoppedError, runAgent, AgentDeps } from '../assistant/agent';
 import { PageContext, contextForPrompt } from '../assistant/context';
 import {
   Conversation,
@@ -363,6 +363,7 @@ export class ChatStore {
     let usage: Conversation['exchanges'][number]['usage'];
     let error: string | undefined;
     let limitReached: boolean | undefined;
+    let stoppedMessages: ChatMessage[] | undefined;
     let compaction = base.compaction;
     try {
       // Auto-compaction: summarize older messages if the context is getting full.
@@ -420,6 +421,11 @@ export class ChatStore {
       limitReached = result.limitReached;
     } catch (e) {
       error = controller.signal.aborted ? 'Stopped.' : e instanceof Error ? e.message : String(e);
+      if (e instanceof StoppedError) {
+        // The model keeps what it did before the user stopped it.
+        stoppedMessages = e.added;
+        usage = e.usage.promptTokens || e.usage.completionTokens ? e.usage : undefined;
+      }
     }
     const exchanges = [...pending.exchanges];
     exchanges[exchanges.length - 1] = {
@@ -432,7 +438,11 @@ export class ChatStore {
     const finished: Conversation = {
       ...pending,
       updatedAt: Date.now(),
-      messages: error ? history : [...history, userMessage, ...added],
+      messages: stoppedMessages
+        ? [...history, userMessage, ...stoppedMessages]
+        : error
+          ? history
+          : [...history, userMessage, ...added],
       compaction,
       exchanges,
     };
