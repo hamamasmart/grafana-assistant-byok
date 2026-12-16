@@ -98,17 +98,44 @@ describe('runAgent', () => {
     ]);
   });
 
-  it('stops after the round limit', async () => {
-    const turns = Array.from({ length: MAX_TOOL_ROUNDS + 5 }, (_, i) => call(`c${i}`, 'search_dashboards'));
+  it('at the round limit, answers once more without tools and can be continued', async () => {
+    const turns = [
+      ...Array.from({ length: MAX_TOOL_ROUNDS }, (_, i) => call(`c${i}`, 'search_dashboards', `{"query":"q${i}"}`)),
+      { ...call('late', 'search_dashboards'), content: 'Done: panels A and B. Left: panel C.' },
+    ];
     const callTool = jest.fn(async () => ({ text: '[]', isError: false }));
-    const { d } = deps(turns, callTool);
-    const { added } = await runAgent(user, d, () => {}, new AbortController().signal);
+    const opts: Array<{ noTools?: boolean } | undefined> = [];
+    const d: AgentDeps = {
+      complete: async (_messages, onUpdate, _signal, o) => {
+        opts.push(o);
+        const turn = turns.shift()!;
+        onUpdate(turn);
+        return turn;
+      },
+      callTool,
+    };
+    const result = await runAgent(user, d, () => {}, new AbortController().signal);
 
     expect(callTool).toHaveBeenCalledTimes(MAX_TOOL_ROUNDS);
-    expect(added[added.length - 1]).toEqual({
+    expect(opts[opts.length - 1]).toEqual({ noTools: true });
+    expect(result.limitReached).toBe(true);
+    expect(result.added[result.added.length - 1]).toEqual({
       role: 'assistant',
-      content: expect.stringContaining(`${MAX_TOOL_ROUNDS} rounds`),
+      content: 'Done: panels A and B. Left: panel C.',
     });
+    // Every tool call in the history has its result (valid for the next request).
+    const callIds = result.added.flatMap((m) => (m.role === 'assistant' ? (m.tool_calls ?? []).map((c) => c.id) : []));
+    const resultIds = result.added.flatMap((m) => (m.role === 'tool' ? [m.tool_call_id] : []));
+    expect(resultIds).toEqual(callIds);
+  });
+
+  it('tells the model to stop repeating the same call', async () => {
+    const same = () => call(`c${Math.random()}`, 'query_sql', '{"query":"select 1"}');
+    const { d, seen } = deps([same(), same(), same(), text('ok')]);
+    await runAgent(user, d, () => {}, new AbortController().signal);
+    const toolResults = seen[3].filter((m) => m.role === 'tool').map((m) => m.content as string);
+    expect(toolResults[1]).not.toContain("Don't repeat it");
+    expect(toolResults[2]).toContain("Don't repeat it");
   });
 
   it('rethrows when stopped during a tool call', async () => {

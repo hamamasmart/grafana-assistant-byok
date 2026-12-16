@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.3.1
+
+- **Dashboard editing found the right commands:**
+  - The list of live-editing commands is now read when needed, not when the message is sent. From a page without a dashboard it used to show only `RENDER_PLAN`, and the model ended up guessing command names.
+  - `dashboard_commands` without arguments lists every available command with what it does. `new_dashboard` and `open_dashboard` wait for the dashboard and report its commands.
+  - Planning-preview commands (`RENDER_PLAN`, `END_PLANNING`, `GET_PLAN`) are hidden.
+  - Guidance points to `UPDATE_DASHBOARD_SETTINGS` (title, time range) and `GET_SPEC`/`APPLY_SPEC`.
+  - Building a 5-panel dashboard went from 60 tool calls to 17.
+- **Tool call limit:** raised from 25 to 50.
+  - At the limit, the assistant answers once more without tools: what's done and what's left. A **Continue** button picks it up.
+  - The conversation history stays valid (previously it could end with tool calls that had no results).
+  - Repeating the exact same call three times in one answer adds a note to change approach.
+- **The conversation stays visible:** when a tool navigates away from the full-page chat, the side chat opens on the new page.
+- **Prompt tips:** for testing SQL with Grafana macros (`$__interval`, `$__timeGroupAlias`), and to set a time range that shows the data.
+
 ## 1.3.0
 
 - **The user saves, as when editing by hand:** the assistant no longer saves dashboards.

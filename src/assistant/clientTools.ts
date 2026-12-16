@@ -2,7 +2,8 @@
 // live dashboard editing (Grafana's Dashboard Mutation API), dashboard
 // previews, and functions other plugins expose to the Assistant.
 
-import { locationService } from '@grafana/runtime';
+import { getAppEvents, locationService } from '@grafana/runtime';
+import { PLUGIN_BASE_URL, SIDEBAR_TITLE, PLUGIN_ID } from '../constants';
 import { z } from 'zod';
 import type { ToolResult } from './agent';
 import type { Capture } from './capture';
@@ -85,6 +86,21 @@ function lookTool(capture: NonNullable<ClientToolEnv['capture']>): ClientTool {
   };
 }
 
+/**
+ * Navigates for the user. From the assistant's full page, the page itself goes
+ * away, so the side chat opens on the new page to keep the conversation visible.
+ */
+export function goTo(path: string) {
+  const fromChatPage = locationService.getLocation().pathname.startsWith(PLUGIN_BASE_URL);
+  locationService.push(path);
+  if (fromChatPage) {
+    getAppEvents().publish({
+      type: 'open-extension-sidebar',
+      payload: { pluginId: PLUGIN_ID, componentTitle: SIDEBAR_TITLE, props: {} },
+    });
+  }
+}
+
 const ok = (text: string): ToolResult => ({ text, isError: false });
 const fail = (text: string): ToolResult => ({ text, isError: true });
 
@@ -123,7 +139,7 @@ export function payloadJsonSchema(schema: unknown): unknown {
   }
 }
 
-function navigationTools(): ClientTool[] {
+function navigationTools(api?: DashboardMutationAPI): ClientTool[] {
   return [
     {
       definition: {
@@ -140,7 +156,7 @@ function navigationTools(): ClientTool[] {
         if (!path) {
           return fail('path must be a Grafana path starting with "/"');
         }
-        locationService.push(path);
+        goTo(path);
         return ok(`Opened ${path}`);
       },
     },
@@ -153,12 +169,16 @@ function navigationTools(): ClientTool[] {
           parameters: { type: 'object', properties: { uid: { type: 'string' } }, required: ['uid'] },
         },
       },
-      run: async (args) => {
+      run: async (args, signal) => {
         if (typeof args.uid !== 'string' || !args.uid) {
           return fail('uid is required');
         }
-        locationService.push(`/d/${encodeURIComponent(args.uid)}`);
-        return ok(`Opened dashboard ${args.uid}`);
+        goTo(`/d/${encodeURIComponent(args.uid)}`);
+        if (!api) {
+          return ok(`Opened dashboard ${args.uid}`);
+        }
+        const cmds = await waitForDashboard(api, signal);
+        return ok(`Opened dashboard ${args.uid}.\n${commandList(api, cmds)}`);
       },
     },
     {
@@ -178,18 +198,59 @@ function navigationTools(): ClientTool[] {
   ];
 }
 
-function mutationTools(api: DashboardMutationAPI): ClientTool[] {
-  const commands = () => {
-    try {
-      return api.getAvailableCommands();
-    } catch {
-      return [];
-    }
-  };
-  const available = commands();
-  if (available.length === 0) {
+/** Planning commands put the dashboard into a read-only "plan preview"; the assistant edits directly instead. */
+const HIDDEN_COMMANDS = new Set(['RENDER_PLAN', 'END_PLANNING', 'GET_PLAN']);
+
+/** The commands of the dashboard open right now (none when no dashboard is open). */
+export function liveCommands(api: DashboardMutationAPI): string[] {
+  try {
+    return api.getAvailableCommands().filter((c) => !HIDDEN_COMMANDS.has(c));
+  } catch {
     return [];
   }
+}
+
+/** Waits until a dashboard is open and editable (its commands are registered), up to `ms`. */
+export async function waitForDashboard(api: DashboardMutationAPI, signal: AbortSignal, ms = 10000): Promise<string[]> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const cmds = liveCommands(api);
+    if (cmds.includes('ADD_PANEL')) {
+      return cmds;
+    }
+    await new Promise<void>((resolve, reject) => {
+      const t = setTimeout(resolve, 200);
+      signal.addEventListener('abort', () => {
+        clearTimeout(t);
+        reject(new DOMException('Aborted', 'AbortError'));
+      });
+    });
+  }
+  return liveCommands(api);
+}
+
+function firstSentence(text: unknown): string {
+  if (typeof text !== 'string') {
+    return '';
+  }
+  const t = text.replace(/\s+/g, ' ').trim();
+  const m = t.match(/^.{20,220}?[.!?](\s|$)/);
+  return (m ? m[0] : t.slice(0, 220)).trim();
+}
+
+function commandList(api: DashboardMutationAPI, cmds: string[]): string {
+  if (cmds.length === 0) {
+    return 'No dashboard is open, so there is nothing to edit live. Open one with open_dashboard, or start a new one with new_dashboard.';
+  }
+  const lines = cmds.map((c) => {
+    const schema = payloadJsonSchema(api.getPayloadSchema(c)) as { description?: string };
+    const d = firstSentence(schema?.description);
+    return `- ${c}${d ? `: ${d}` : ''}`;
+  });
+  return `Commands available on the open dashboard (get a payload schema with dashboard_commands before first use):\n${lines.join('\n')}`;
+}
+
+function mutationTools(api: DashboardMutationAPI): ClientTool[] {
   return [
     {
       definition: {
@@ -197,20 +258,26 @@ function mutationTools(api: DashboardMutationAPI): ClientTool[] {
         function: {
           name: 'dashboard_commands',
           description:
-            'Live-edit the dashboard that is open on screen (Grafana Dashboard Mutation API). Returns the payload JSON Schema of the given commands. Call it before dashboard_execute for any command you have not used yet. Available commands: ' +
-            available.join(', '),
+            'Live-editing commands of the dashboard open on screen (Grafana Dashboard Mutation API). Without arguments: lists the commands available right now with what they do. With `commands`: returns their payload JSON Schemas. Call it before using a command for the first time.',
           parameters: {
             type: 'object',
-            properties: { commands: { type: 'array', items: { type: 'string' } } },
-            required: ['commands'],
+            properties: {
+              commands: { type: 'array', items: { type: 'string' }, description: 'Command names (optional).' },
+            },
           },
         },
       },
       run: async (args) => {
-        const names = Array.isArray(args.commands) ? args.commands.map(String) : [];
+        const cmds = liveCommands(api);
+        const names = Array.isArray(args.commands) ? args.commands.map((c) => String(c).toUpperCase()) : [];
+        if (names.length === 0) {
+          return ok(commandList(api, cmds));
+        }
         const out: Record<string, unknown> = {};
         for (const n of names) {
-          out[n] = commands().includes(n) ? payloadJsonSchema(api.getPayloadSchema(n)) : 'not available here';
+          out[n] = cmds.includes(n)
+            ? payloadJsonSchema(api.getPayloadSchema(n))
+            : `not available here. Available: ${cmds.join(', ') || 'none (no dashboard open)'}`;
         }
         return ok(stringify(out));
       },
@@ -221,7 +288,7 @@ function mutationTools(api: DashboardMutationAPI): ClientTool[] {
         function: {
           name: 'dashboard_execute',
           description:
-            'Run one Dashboard Mutation API command on the open dashboard, e.g. GET_DASHBOARD_INFO, LIST_PANELS, GET_SPEC, ADD_PANEL, UPDATE_PANEL, REMOVE_PANEL, ADD_VARIABLE, UNDO. Changes show up immediately and the user decides whether to save. Use START_BATCH/END_BATCH around several edits.',
+            'Run one live-editing command on the dashboard open on screen; changes show immediately and stay unsaved (the user saves). Typical commands: GET_SPEC (the whole dashboard), APPLY_SPEC (replace it in one go), UPDATE_DASHBOARD_SETTINGS (title, description, tags, time range via timeSettings {from, to}), ADD_PANEL, UPDATE_PANEL, REMOVE_PANEL, GET_PANEL_ERRORS, START_BATCH/END_BATCH, UNDO. The exact list depends on the open dashboard: see dashboard_commands. Be efficient: build or rework a dashboard with one GET_SPEC and one APPLY_SPEC rather than many small commands.',
           parameters: {
             type: 'object',
             properties: { command: { type: 'string' }, payload: { type: 'object' } },
@@ -230,9 +297,20 @@ function mutationTools(api: DashboardMutationAPI): ClientTool[] {
         },
       },
       run: async (args) => {
-        const command = String(args.command ?? '');
-        if (!commands().includes(command)) {
-          return fail(`Unknown or unavailable command "${command}". Available: ${commands().join(', ')}`);
+        const command = String(args.command ?? '').toUpperCase();
+        const cmds = liveCommands(api);
+        if (HIDDEN_COMMANDS.has(command)) {
+          return fail(
+            'Planning previews are not used here: edit the dashboard directly (APPLY_SPEC, ADD_PANEL, UPDATE_DASHBOARD_SETTINGS…).'
+          );
+        }
+        if (command === 'DASHBOARD_COMMANDS') {
+          return fail(
+            'dashboard_commands is a separate tool, not a command: call the dashboard_commands tool to list commands or get their schemas.'
+          );
+        }
+        if (!cmds.includes(command)) {
+          return fail(`Unknown or unavailable command "${command}". ${commandList(api, cmds)}`);
         }
         // Edits stay unsaved: the user saves with Grafana's Save button.
         if (/SAVE|PUBLISH|DELETE_DASHBOARD/i.test(command)) {
@@ -248,6 +326,7 @@ function mutationTools(api: DashboardMutationAPI): ClientTool[] {
         }
       },
     },
+    newDashboardTool(api),
   ];
 }
 
@@ -313,7 +392,7 @@ function previewTool(storage: KeyValueStorage): ClientTool {
       const key = `preview-${Date.now()}`;
       await storage.setItem(key, JSON.stringify(args.dashboard));
       // Core reads it back with loadAssistantPreviewDashboard(base64(key)).
-      locationService.push(`/dashboard/assistant-preview/${encodeURIComponent(btoa(key))}`);
+      goTo(`/dashboard/assistant-preview/${encodeURIComponent(btoa(key))}`);
       return ok('Opened the dashboard preview for the user.');
     },
   };
@@ -321,8 +400,8 @@ function previewTool(storage: KeyValueStorage): ClientTool {
 
 export function buildClientTools(env: ClientToolEnv): ClientTool[] {
   return [
-    ...navigationTools(),
-    ...(env.mutationApi ? [...mutationTools(env.mutationApi), newDashboardTool()] : []),
+    ...navigationTools(env.mutationApi),
+    ...(env.mutationApi ? mutationTools(env.mutationApi) : []),
     alertDraftTool(),
     ...(env.functions ? functionTools(env.functions) : []),
     // Previews only when live editing isn't available (the preview page has no Save button).
@@ -449,7 +528,7 @@ function alertDraftTool(): ClientTool {
       if (!Array.isArray(args.data) || args.data.length === 0 || typeof args.title !== 'string') {
         return fail('title, data (non-empty array) and condition are required.');
       }
-      locationService.push(alertDraftUrl(args));
+      goTo(alertDraftUrl(args));
       return ok(
         `Opened the new alert rule form filled in with "${args.title}". Nothing is saved: the user reviews the rule there and clicks Save. Tell them to check the query preview and the threshold.`
       );
@@ -460,14 +539,14 @@ function alertDraftTool(): ClientTool {
 export const NEW_DASHBOARD_TOOL = 'new_dashboard';
 
 /** Opens a new, unsaved dashboard to build live (the user saves it, as with any new dashboard). */
-function newDashboardTool(): ClientTool {
+function newDashboardTool(api: DashboardMutationAPI): ClientTool {
   return {
     definition: {
       type: 'function',
       function: {
         name: NEW_DASHBOARD_TOOL,
         description:
-          "Open a new, empty, unsaved dashboard in front of the user (like Dashboards > New). Then build it live with dashboard_execute (e.g. set the title, add panels). Nothing is saved: the user saves it with Grafana's Save button when they're happy.",
+          "Open a new, empty, unsaved dashboard in front of the user (like Dashboards > New), then build it live with dashboard_execute (UPDATE_DASHBOARD_SETTINGS for title and time range, then panels, ideally one APPLY_SPEC). Nothing is saved: the user saves it with Grafana's Save button.",
         parameters: {
           type: 'object',
           properties: {
@@ -481,17 +560,10 @@ function newDashboardTool(): ClientTool {
         typeof args.folder_uid === 'string' && args.folder_uid
           ? `?folderUid=${encodeURIComponent(args.folder_uid)}`
           : '';
-      locationService.push(`/dashboard/new${folder}`);
-      // Give the new dashboard a moment to load before it's edited.
-      await new Promise<void>((resolve, reject) => {
-        const t = setTimeout(resolve, 1500);
-        signal.addEventListener('abort', () => {
-          clearTimeout(t);
-          reject(new DOMException('Aborted', 'AbortError'));
-        });
-      });
+      goTo(`/dashboard/new${folder}`);
+      const cmds = await waitForDashboard(api, signal);
       return ok(
-        'A new unsaved dashboard is open. Build it with dashboard_execute (list the commands with dashboard_commands first). Do not save it; tell the user to save it with the Save button.'
+        `A new unsaved dashboard is open. Do not save it; the user saves it with the Save button.\n${commandList(api, cmds)}`
       );
     },
   };

@@ -20,6 +20,8 @@ export interface Exchange {
   model?: string;
   mode?: string;
   usage?: Usage;
+  /** The answer stopped at the tool call limit; the user can continue. */
+  limitReached?: boolean;
 }
 
 export interface Conversation {

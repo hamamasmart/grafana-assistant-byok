@@ -27,7 +27,8 @@ export interface AgentDeps {
   complete: (
     messages: ChatMessage[],
     onUpdate: (turn: AssistantTurn) => void,
-    signal: AbortSignal
+    signal: AbortSignal,
+    opts?: { noTools?: boolean }
   ) => Promise<AssistantTurn>;
   callTool: (name: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<ToolResult>;
   /** Called after each tool call (e.g. to open a dashboard the tool created). */
@@ -51,9 +52,15 @@ export type Step =
 export interface AgentResult {
   added: ChatMessage[];
   usage: Usage;
+  /** The answer stopped at the tool call limit (the user can continue). */
+  limitReached?: boolean;
 }
 
-export const MAX_TOOL_ROUNDS = 25;
+export const MAX_TOOL_ROUNDS = 50;
+/** After this many identical calls (same tool and arguments) in one answer, the model is told to stop repeating. */
+export const REPEAT_LIMIT = 3;
+const LIMIT_NOTE =
+  '(The tool call limit for this answer is reached; tools are not available now. Tell the user briefly what you did, what is done and what is left. They can reply "continue" for you to go on.)';
 // Tool results can be large (dashboards, query rows); cap what goes back to the model.
 export const MAX_TOOL_RESULT_CHARS = 20000;
 
@@ -107,7 +114,13 @@ export async function runAgent(
   let usage: Usage = { promptTokens: 0, completionTokens: 0 };
   const emit = () => onSteps(steps.map((s) => ({ ...s })));
 
-  for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
+  const seenCalls = new Map<string, number>();
+  for (let round = 0; ; round++) {
+    // At the limit, one last turn without tools: the model says where it got to.
+    const final = round >= MAX_TOOL_ROUNDS;
+    if (final) {
+      wire.push({ role: 'user', content: LIMIT_NOTE });
+    }
     const start = now();
     let thinkingIndex = -1;
     let thinkingEnd: number | undefined;
@@ -133,22 +146,20 @@ export async function runAgent(
         sync(partial);
         emit();
       },
-      signal
+      signal,
+      final ? { noTools: true } : undefined
     );
     sync(turn);
     usage = addUsage(usage, turn.usage);
     const tIdx = thinkingIndex === -1 ? textIndex : textIndex + 1;
-    const calls = turn.toolCalls.filter((c) => c.function.name);
+    const calls = final ? [] : turn.toolCalls.filter((c) => c.function.name);
     push({ role: 'assistant', content: turn.content, ...(calls.length ? { tool_calls: calls } : {}) });
     if (!turn.content) {
       steps.splice(tIdx, 1);
     }
     emit();
     if (calls.length === 0) {
-      return { added, usage };
-    }
-    if (round === MAX_TOOL_ROUNDS) {
-      break;
+      return { added, usage, ...(final ? { limitReached: true } : {}) };
     }
     const images: ContentPart[] = [];
     for (const call of calls) {
@@ -178,7 +189,14 @@ export async function runAgent(
       };
       emit();
       deps.afterTool?.(call.function.name, result);
-      const content = truncate(result.isError ? `ERROR: ${result.text}` : result.text);
+      const signature = `${call.function.name} ${call.function.arguments}`;
+      const repeats = (seenCalls.get(signature) ?? 0) + 1;
+      seenCalls.set(signature, repeats);
+      const repeatNote =
+        repeats >= REPEAT_LIMIT
+          ? `\n\nNote: you made this exact call ${repeats} times in this answer. Don't repeat it: change your approach, or answer with what you have.`
+          : '';
+      const content = truncate(result.isError ? `ERROR: ${result.text}` : result.text) + repeatNote;
       push(
         {
           role: 'tool',
@@ -199,9 +217,4 @@ export async function runAgent(
       wire.push({ role: 'user', content: images });
     }
   }
-  const note = `I stopped after ${MAX_TOOL_ROUNDS} rounds of tool calls without a final answer. Try a narrower question.`;
-  steps.push({ kind: 'text', text: note });
-  emit();
-  push({ role: 'assistant', content: note });
-  return { added, usage };
 }

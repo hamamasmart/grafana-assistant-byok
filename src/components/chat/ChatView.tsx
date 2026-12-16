@@ -212,6 +212,7 @@ export function ChatView({ variant, request, presentation }: Props) {
               isLast={i === exchanges.length - 1}
               busy={busy}
               onRetry={() => a.send(ex.user, true)}
+              onContinue={() => a.send('Continue')}
               onEdit={edit}
               modelLabel={a.config?.models.find((m) => m.id === ex.model)?.label}
               components={a.components as Record<string, React.ComponentType<Record<string, unknown>>>}

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { css, cx, keyframes } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
-import { Alert, Icon, IconButton, Tooltip, useStyles2 } from '@grafana/ui';
+import { Button, Alert, Icon, IconButton, Tooltip, useStyles2 } from '@grafana/ui';
 import type { Step } from '../../assistant/agent';
 import { contextIcon, contextLabel } from '../../assistant/context';
 import type { Exchange } from '../../assistant/storage';
@@ -138,12 +138,24 @@ interface Props {
   isLast: boolean;
   busy: boolean;
   onRetry: () => void;
+  /** Continues an answer that stopped at the tool call limit. */
+  onContinue?: () => void;
   onEdit?: () => void;
   modelLabel?: string;
   components?: Record<string, React.ComponentType<Record<string, unknown>>>;
 }
 
-export function ExchangeView({ exchange, live, isLast, busy, onRetry, onEdit, modelLabel, components }: Props) {
+export function ExchangeView({
+  exchange,
+  live,
+  isLast,
+  busy,
+  onRetry,
+  onContinue,
+  onEdit,
+  modelLabel,
+  components,
+}: Props) {
   const styles = useStyles2(getStyles);
   const steps = live ?? exchange.steps;
   const streaming = live !== null;
@@ -210,6 +222,11 @@ export function ExchangeView({ exchange, live, isLast, busy, onRetry, onEdit, mo
           <div className={styles.actions}>
             {answer && <CopyButton text={answer} />}
             {isLast && <IconButton name="sync" size="sm" tooltip="Regenerate" disabled={busy} onClick={onRetry} />}
+            {isLast && exchange.limitReached && onContinue && (
+              <Button size="sm" variant="secondary" icon="play" disabled={busy} onClick={onContinue}>
+                Continue
+              </Button>
+            )}
             {usage && (
               <Tooltip content={<div style={{ whiteSpace: 'pre-line' }}>{usageDetails(exchange)}</div>}>
                 <span className={styles.usage}>{usage}</span>

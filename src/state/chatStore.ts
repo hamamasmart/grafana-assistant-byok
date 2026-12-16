@@ -343,6 +343,7 @@ export class ChatStore {
     let added: ChatMessage[] = [];
     let usage: Conversation['exchanges'][number]['usage'];
     let error: string | undefined;
+    let limitReached: boolean | undefined;
     let compaction = base.compaction;
     try {
       // Auto-compaction: summarize older messages if the context is getting full.
@@ -397,11 +398,18 @@ export class ChatStore {
       );
       added = result.added;
       usage = result.usage;
+      limitReached = result.limitReached;
     } catch (e) {
       error = controller.signal.aborted ? 'Stopped.' : e instanceof Error ? e.message : String(e);
     }
     const exchanges = [...pending.exchanges];
-    exchanges[exchanges.length - 1] = { ...exchanges[exchanges.length - 1], steps, error, usage };
+    exchanges[exchanges.length - 1] = {
+      ...exchanges[exchanges.length - 1],
+      steps,
+      error,
+      usage,
+      ...(limitReached ? { limitReached } : {}),
+    };
     const finished: Conversation = {
       ...pending,
       updatedAt: Date.now(),

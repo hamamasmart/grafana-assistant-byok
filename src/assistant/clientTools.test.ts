@@ -79,4 +79,27 @@ describe('client tools', () => {
     capture.mockRejectedValueOnce(new Error('No panel matches "x"'));
     expect(await tool.run({ panel: 'x' }, signal)).toMatchObject({ isError: true });
   });
+
+  it('lists the live commands (without planning ones), refuses plan previews, and waits for new dashboards', async () => {
+    let mounted = false;
+    const api = {
+      getAvailableCommands: () => (mounted ? ['RENDER_PLAN', 'ADD_PANEL', 'UPDATE_DASHBOARD_SETTINGS'] : ['RENDER_PLAN']),
+      getPayloadSchema: () => null,
+      execute: jest.fn(async () => ({ success: true })),
+    };
+    const tools = buildClientTools({ mutationApi: api });
+    const list = tools.find((t) => t.definition.function.name === 'dashboard_commands')!;
+    expect((await list.run({}, signal)).text).toContain('No dashboard is open');
+    const exec = tools.find((t) => t.definition.function.name === 'dashboard_execute')!;
+    expect((await exec.run({ command: 'RENDER_PLAN', payload: {} }, signal)).isError).toBe(true);
+    expect(api.execute).not.toHaveBeenCalled();
+
+    const created = tools.find((t) => t.definition.function.name === 'new_dashboard')!;
+    setTimeout(() => (mounted = true), 50);
+    const result = await created.run({}, signal);
+    expect(locationService.push).toHaveBeenCalledWith('/dashboard/new');
+    expect(result.text).toContain('- ADD_PANEL');
+    expect(result.text).toContain('- UPDATE_DASHBOARD_SETTINGS');
+    expect(result.text).not.toContain('RENDER_PLAN');
+  });
 });

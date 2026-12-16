@@ -26,7 +26,7 @@ import {
   minimumContextSize,
   outputReserve,
 } from '../../assistant/budget';
-import { ClientTool, DashboardMutationAPI, buildClientTools, dashboardToOpen } from '../../assistant/clientTools';
+import { ClientTool, DashboardMutationAPI, buildClientTools, dashboardToOpen, goTo } from '../../assistant/clientTools';
 import { PageContext, contextForPrompt, contextFromLocation } from '../../assistant/context';
 import { systemPrompt } from '../../assistant/prompt';
 import { filterToolsByAvailability } from '../../assistant/toolFilter';
@@ -483,11 +483,16 @@ export function useAssistant(opts: { trackPage: boolean }) {
         const fixed =
           estimateTokens(prompt) + estimateTokens(tools) + estimateTokens(orgRulesText) + outputReserve(size);
         return {
-          complete: async (messages, onUpdate, signal) => {
+          complete: async (messages, onUpdate, signal, opts) => {
             const fit = fitMessages(messages, Math.max(1000, size - fixed));
             const estimated = fixed - outputReserve(size) + messagesTokens(fit.messages);
             const turn = await streamCompletion(
-              { model, effort, messages: [{ role: 'system', content: prompt }, ...fit.messages], tools },
+              {
+                model,
+                effort,
+                messages: [{ role: 'system', content: prompt }, ...fit.messages],
+                tools: opts?.noTools ? undefined : tools,
+              },
               onUpdate,
               signal
             );
@@ -528,7 +533,7 @@ export function useAssistant(opts: { trackPage: boolean }) {
             }
             const target = dashboardToOpen(name, result.text, locationService.getLocation().pathname);
             if (target) {
-              locationService.push(target);
+              goTo(target);
             }
           },
         };
