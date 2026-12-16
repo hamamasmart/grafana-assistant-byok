@@ -343,7 +343,7 @@ export default function AppConfig({ plugin }: AppConfigProps) {
                     placeholder={autoText(
                       detected[m.id]?.defaultContext ??
                         (offeredById.get(m.id.trim())?.contextLength
-                          ? Math.min(offeredById.get(m.id.trim())!.contextLength!, 131072)
+                          ? Math.min(offeredById.get(m.id.trim())!.contextLength!, 128000)
                           : undefined)
                     )}
                   />

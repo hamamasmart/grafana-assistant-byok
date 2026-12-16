@@ -168,7 +168,7 @@ interface Prefs {
 /** The context size to use: the user's choice or the model's default, within its window. */
 export function effectiveContextSize(model: ModelOption | undefined, chosen: number | undefined): number {
   const length = model?.contextLength ?? 65536;
-  return Math.min(chosen ?? model?.defaultContext ?? Math.min(length, 131072), length);
+  return Math.min(chosen ?? model?.defaultContext ?? Math.min(length, 128000), length);
 }
 
 /**
@@ -257,7 +257,7 @@ function computeContextInfo(x: ContextInfoInput): ContextInfo | null {
     total: parts.reduce((n, p) => n + p.tokens, 0),
     size,
     contextLength,
-    options: contextOptions(contextLength),
+    options: contextOptions(contextLength, size),
     reserve: outputReserve(size),
     minSize: minimumContextSize(parts),
     lastActual: last?.usage?.contextTokens,

@@ -275,9 +275,11 @@ export function parseTokens(text: string): number {
 const SIZES = [8000, 16000, 32000, 64000, 128000, 256000, 512000, 1_000_000, 2_000_000];
 
 /** Context sizes a user can pick for a model with this window. */
-export function contextOptions(contextLength: number): number[] {
+export function contextOptions(contextLength: number, current?: number): number[] {
   const opts = SIZES.filter((s) => s < contextLength * 0.9);
-  return [...opts, contextLength];
+  // The size in use is always one of the choices (e.g. a default an admin set).
+  const extra = current && current < contextLength && !opts.includes(current) ? [current] : [];
+  return [...opts, ...extra, contextLength].sort((a, b) => a - b);
 }
 
 /** Parts every request carries, whatever the conversation. */

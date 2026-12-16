@@ -17,7 +17,7 @@ import (
 // Context sizes when neither the admin nor the provider says otherwise.
 const (
 	fallbackContextLength  = 65536
-	defaultContextCap      = 131072
+	defaultContextCap      = 128000
 	providerModelsCacheTTL = 6 * time.Hour
 )
 

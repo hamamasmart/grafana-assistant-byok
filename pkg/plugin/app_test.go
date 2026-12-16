@@ -209,7 +209,7 @@ func TestModelContextSizes(t *testing.T) {
 	for _, m := range cfg.Models {
 		got[m.ID] = [2]int{m.ContextLength, m.DefaultContext}
 	}
-	assert.Equal(t, [2]int{1000000, 131072}, got["big"], "detected window, default capped at 128k")
+	assert.Equal(t, [2]int{1000000, 128000}, got["big"], "detected window, default capped at 128k")
 	assert.Equal(t, [2]int{32768, 32768}, got["small"], "a default above the window is clamped")
 	assert.Equal(t, [2]int{200000, 50000}, got["set"], "admin values win")
 	assert.Equal(t, [2]int{65536, 65536}, got["unknown"], "fallback when nobody knows")
