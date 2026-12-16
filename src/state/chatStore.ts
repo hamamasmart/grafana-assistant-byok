@@ -49,6 +49,8 @@ export interface ChatState {
   focusTick: number;
   model?: string;
   effort?: string;
+  /** Attach a snapshot of what's on screen (get_current) to each message. */
+  attachScreen: boolean;
   /** Context size chosen for the current model (tokens); unset = the model's default. */
   contextSize?: number;
   mode: string;
@@ -74,6 +76,8 @@ export interface SendEnv {
     opts: { force: boolean; next?: ChatMessage },
     signal: AbortSignal
   ) => Promise<Compaction | null>;
+  /** What's on screen right now, for "attach what's on screen". */
+  snapshot?: () => Promise<string>;
 }
 
 type Listener = () => void;
@@ -99,6 +103,7 @@ export class ChatStore {
       attached: [],
       input: '',
       focusTick: 0,
+      attachScreen: false,
       mode: 'assistant',
     };
   }
@@ -141,6 +146,10 @@ export class ChatStore {
 
   setEffort(effort: string) {
     this.set({ effort });
+  }
+
+  setAttachScreen(attachScreen: boolean) {
+    this.set({ attachScreen });
   }
 
   setContextSize(contextSize: number | undefined) {
@@ -312,6 +321,16 @@ export class ChatStore {
     }
     const pageContext = this.state.context;
     const contextBlocks = [...(pageContext ? [contextForPrompt(pageContext)] : []), ...attached.map(formatItem)];
+    if (this.state.attachScreen && env.snapshot) {
+      try {
+        const snap = await env.snapshot();
+        if (snap) {
+          contextBlocks.push(`What's on screen right now (including unsaved changes):\n${snap}`);
+        }
+      } catch {
+        // attach nothing
+      }
+    }
     const history = base.messages;
     const userMessage: ChatMessage = {
       role: 'user',

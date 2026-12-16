@@ -4,6 +4,8 @@ import baseConfig from './.config/eslint.config.mjs';
 export default defineConfig([
   {
     ignores: [
+      'dev/.cache',
+      'dev/.plugins',
       '**/logs',
       '**/*.log',
       '**/npm-debug.log*',

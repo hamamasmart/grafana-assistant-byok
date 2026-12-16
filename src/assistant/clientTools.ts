@@ -5,7 +5,7 @@
 import { getAppEvents, locationService } from '@grafana/runtime';
 import { PLUGIN_BASE_URL, SIDEBAR_TITLE, PLUGIN_ID } from '../constants';
 import { z } from 'zod';
-import type { ToolResult } from './agent';
+import { type ToolResult, truncate } from './agent';
 import type { Capture } from './capture';
 import { DatasourceTypeOf, classicToV2, v2ToClassic } from './dashboardJson';
 
@@ -104,6 +104,35 @@ export function goTo(path: string) {
   }
 }
 
+/**
+ * Navigates and waits until Grafana is really on the new page. Leaving a page
+ * with unsaved changes makes Grafana ask the user first; this waits up to a
+ * minute for their answer and returns false if the page didn't change, so a
+ * tool never edits the wrong thing.
+ */
+export async function navigate(path: string, signal: AbortSignal, timeoutMs = 60000): Promise<boolean> {
+  const target = path.split('?')[0];
+  const there = () => {
+    const p = locationService.getLocation().pathname;
+    return p === target || p.startsWith(`${target}/`);
+  };
+  goTo(path);
+  const end = Date.now() + timeoutMs;
+  while (!there() && Date.now() < end) {
+    await new Promise<void>((resolve, reject) => {
+      const t = setTimeout(resolve, 200);
+      signal.addEventListener('abort', () => {
+        clearTimeout(t);
+        reject(new DOMException('Aborted', 'AbortError'));
+      });
+    });
+  }
+  return there();
+}
+
+export const BLOCKED =
+  "Grafana didn't leave the current page: it is probably asking the user about unsaved changes there. Tell the user to save or discard them, then try again.";
+
 const ok = (text: string): ToolResult => ({ text, isError: false });
 const fail = (text: string): ToolResult => ({ text, isError: true });
 
@@ -142,7 +171,7 @@ export function payloadJsonSchema(schema: unknown): unknown {
   }
 }
 
-function navigationTools(api?: DashboardMutationAPI): ClientTool[] {
+function navigationTools(): ClientTool[] {
   return [
     {
       definition: {
@@ -161,41 +190,6 @@ function navigationTools(api?: DashboardMutationAPI): ClientTool[] {
         }
         goTo(path);
         return ok(`Opened ${path}`);
-      },
-    },
-    {
-      definition: {
-        type: 'function',
-        function: {
-          name: 'open_dashboard',
-          description: 'Open a dashboard by UID for the user (the assistant stays open).',
-          parameters: { type: 'object', properties: { uid: { type: 'string' } }, required: ['uid'] },
-        },
-      },
-      run: async (args, signal) => {
-        if (typeof args.uid !== 'string' || !args.uid) {
-          return fail('uid is required');
-        }
-        goTo(`/d/${encodeURIComponent(args.uid)}`);
-        if (!api) {
-          return ok(`Opened dashboard ${args.uid}`);
-        }
-        await waitForDashboard(api, signal);
-        return ok(`Opened dashboard ${args.uid}. Read it with get_open_dashboard before changing it.`);
-      },
-    },
-    {
-      definition: {
-        type: 'function',
-        function: {
-          name: 'get_current_page',
-          description: 'The Grafana page the user is looking at right now (path, query, title).',
-          parameters: { type: 'object', properties: {} },
-        },
-      },
-      run: async () => {
-        const loc = locationService.getLocation();
-        return ok(stringify({ path: loc.pathname, query: loc.search, title: document.title }));
       },
     },
   ];
@@ -230,10 +224,6 @@ export async function waitForDashboard(api: DashboardMutationAPI, signal: AbortS
     });
   }
   return liveCommands(api);
-}
-
-function mutationTools(api: DashboardMutationAPI, typeOf: DatasourceTypeOf = () => undefined): ClientTool[] {
-  return dashboardJsonTools(api, typeOf);
 }
 
 function functionTools(namespaces: FunctionNamespace[]): ClientTool[] {
@@ -306,12 +296,8 @@ function previewTool(storage: KeyValueStorage): ClientTool {
 
 export function buildClientTools(env: ClientToolEnv): ClientTool[] {
   return [
-    ...navigationTools(env.mutationApi),
-    ...(env.mutationApi ? mutationTools(env.mutationApi, env.datasourceTypeOf) : []),
-    alertDraftTool(),
-    alertEditTool(),
-    contactPointFormTool(),
-    silenceFormTool(),
+    ...navigationTools(),
+    ...grafanaThingTools(env),
     ...(env.functions ? functionTools(env.functions) : []),
     // Previews only when live editing isn't available (the preview page has no Save button).
     ...(env.userStorage && !env.mutationApi ? [previewTool(env.userStorage)] : []),
@@ -348,60 +334,10 @@ export function dashboardToOpen(toolName: string, resultText: string, currentPat
   return target;
 }
 
-export const ALERT_DRAFT_TOOL = 'draft_alert_rule';
-
 /** The new-alert-rule form URL with the rule filled in (Grafana's `defaults` parameter; nothing is saved). */
 export function alertDraftUrl(args: Record<string, unknown>): string {
   const values = { type: 'grafana-alerting', ...ruleFormChanges(args) };
   return `/alerting/new/alerting?defaults=${encodeURIComponent(JSON.stringify(values))}`;
-}
-
-function alertDraftTool(): ClientTool {
-  return {
-    definition: {
-      type: 'function',
-      function: {
-        name: ALERT_DRAFT_TOOL,
-        description:
-          'Open Grafana\'s new alert rule form filled in with a rule, WITHOUT saving it. The user reviews it and clicks Save. Use this for new alert rules unless the user explicitly asked you to save the rule. `data` is the Grafana-managed alert query list, in the same format as an existing rule\'s data (read one with alerting_rules_read): usually the data query (refId A, datasourceUid, relativeTimeRange {from: seconds, to: 0}, model), a reduce expression (B, datasourceUid "__expr__", model {type: "reduce", expression: "A", reducer: "last"}) and a threshold expression (C, model {type: "threshold", expression: "B", conditions: [{evaluator: {type: "gt", params: [value]}}]}), with condition "C".',
-        parameters: {
-          type: 'object',
-          properties: {
-            title: { type: 'string', description: 'Rule name.' },
-            data: {
-              type: 'array',
-              items: { type: 'object' },
-              description: 'Alert queries and expressions (Grafana-managed rule data).',
-            },
-            condition: { type: 'string', description: 'refId of the condition, e.g. "C".' },
-            folder_uid: { type: 'string' },
-            folder_title: { type: 'string' },
-            group: { type: 'string', description: 'Evaluation group name.' },
-            evaluate_every: { type: 'string', description: 'Group evaluation interval, e.g. "1m".' },
-            pending_period: {
-              type: 'string',
-              description: 'How long the condition must hold before firing, e.g. "5m".',
-            },
-            labels: { type: 'object', description: 'Label key/values.' },
-            annotations: { type: 'object', description: 'e.g. {summary, description, runbook_url}.' },
-            no_data_state: { type: 'string', enum: ['NoData', 'Alerting', 'OK', 'KeepLast'] },
-            exec_err_state: { type: 'string', enum: ['Error', 'Alerting', 'OK', 'KeepLast'] },
-            contact_point: { type: 'string', description: 'Contact point name to notify (simplified routing).' },
-          },
-          required: ['title', 'data', 'condition'],
-        },
-      },
-    },
-    run: async (args) => {
-      if (!Array.isArray(args.data) || args.data.length === 0 || typeof args.title !== 'string') {
-        return fail('title, data (non-empty array) and condition are required.');
-      }
-      goTo(alertDraftUrl(args));
-      return ok(
-        `Opened the new alert rule form filled in with "${args.title}". Nothing is saved: the user reviews the rule there and clicks Save. Tell them to check the query preview and the threshold.`
-      );
-    },
-  };
 }
 
 async function run(
@@ -411,147 +347,6 @@ async function run(
 ): Promise<{ success?: boolean; data?: any; error?: string }> {
   const r = (await api.execute({ type, payload })) as { success?: boolean; data?: any; error?: string } | undefined;
   return r ?? {};
-}
-
-/** Build or replace a dashboard in one call from classic JSON, unsaved; read the open one as classic JSON. */
-function dashboardJsonTools(api: DashboardMutationAPI, typeOf: DatasourceTypeOf): ClientTool[] {
-  return [
-    {
-      definition: {
-        type: 'function',
-        function: {
-          name: 'apply_dashboard',
-          description:
-            'Create or change a dashboard in ONE call. Either `dashboard`: classic Grafana dashboard JSON (the format of Grafana\'s dashboard API): title, description, tags, time {from, to}, refresh, panels [{id, type, title, gridPos {x, y, w, h} (24 columns), datasource {type, uid}, targets [...], fieldConfig {defaults {unit, ...}, overrides}, options, transformations}], rows as panels of type "row". With new: true it opens a new dashboard first; otherwise it replaces the dashboard open on screen (read it first with get_open_dashboard and keep what you weren\'t asked to change). Or, for small changes to the open dashboard, `operations`: a list of JSON Patch operations on its classic JSON (as returned by get_open_dashboard), e.g. {op: "replace", path: "/panels/id=4/fieldConfig/defaults/unit", value: "percent"}; "id=N" selects the panel with that id, "-" appends. The result is live and UNSAVED: the user reviews it and saves with Grafana\'s Save button. Returns panel errors, if any.',
-          parameters: {
-            type: 'object',
-            properties: {
-              dashboard: { type: 'object', description: 'Classic dashboard JSON (no uid/version needed).' },
-              operations: {
-                type: 'array',
-                description: 'JSON Patch operations on the open dashboard (instead of dashboard).',
-                items: {
-                  type: 'object',
-                  properties: {
-                    op: { type: 'string', enum: ['add', 'replace', 'remove'] },
-                    path: { type: 'string' },
-                    value: {},
-                  },
-                  required: ['op', 'path'],
-                },
-              },
-              new: { type: 'boolean', description: 'Open a new dashboard and build it there.' },
-            },
-          },
-        },
-      },
-      run: async (args, signal) => {
-        let dash = args.dashboard as Record<string, any> | undefined;
-        if (Array.isArray(args.operations) && !dash) {
-          if (!liveCommands(api).includes('GET_SPEC')) {
-            return fail('No dashboard is open to patch. Open it with open_dashboard first.');
-          }
-          const current = await run(api, 'GET_SPEC');
-          if (!current.success || !current.data?.spec) {
-            return fail(current.error ?? 'Could not read the open dashboard.');
-          }
-          try {
-            dash = applyPatch(v2ToClassic(current.data.spec), args.operations as PatchOp[]);
-          } catch (e) {
-            return fail(
-              `${e instanceof Error ? e.message : String(e)}. Read the dashboard with get_open_dashboard to check the paths.`
-            );
-          }
-        }
-        if (!dash || typeof dash !== 'object' || Array.isArray(dash)) {
-          return fail('Pass dashboard (classic dashboard JSON) or operations (JSON Patch on the open dashboard).');
-        }
-        let cmds = liveCommands(api);
-        const isNew = Boolean(args.new) || (!Array.isArray(args.operations) && !cmds.includes('APPLY_SPEC'));
-        if (isNew) {
-          goTo('/dashboard/new');
-          cmds = await waitForDashboard(api, signal);
-        }
-        if (!cmds.includes('APPLY_SPEC')) {
-          return fail(
-            'No editable dashboard is open (APPLY_SPEC unavailable). Open the dashboard first with open_dashboard, or pass new: true.'
-          );
-        }
-        const { spec, warnings } = classicToV2(JSON.parse(JSON.stringify(dash)), typeOf);
-        if (!isNew) {
-          // Keep what the classic JSON doesn't carry back (variables, annotations).
-          try {
-            const current = await run(api, 'GET_SPEC');
-            const cur = current.data?.spec;
-            if (cur && !dash.templating) {
-              spec.variables = cur.variables ?? [];
-            }
-            if (cur?.annotations?.length) {
-              spec.annotations = cur.annotations;
-            }
-          } catch {
-            // keep the converted defaults
-          }
-        }
-        let applied: { success?: boolean; error?: string };
-        try {
-          applied = await run(api, 'APPLY_SPEC', { spec, validate: true });
-        } catch (e) {
-          return fail(`APPLY_SPEC failed: ${e instanceof Error ? e.message : String(e)}`);
-        }
-        if (!applied.success) {
-          return fail(
-            `The dashboard was not applied: ${applied.error ?? 'unknown error'}. Fix the JSON and call apply_dashboard again.`
-          );
-        }
-        const panels = Object.keys(spec.elements).length;
-        const lines = [
-          `Applied "${spec.title}" (${panels} panels, time ${spec.timeSettings.from} to ${spec.timeSettings.to}). It is UNSAVED: tell the user to review it and click Save.`,
-          ...warnings.map((w) => `Warning: ${w}`),
-        ];
-        if (liveCommands(api).includes('GET_PANEL_ERRORS')) {
-          await new Promise((r) => setTimeout(r, 2500));
-          try {
-            const errs = await run(api, 'GET_PANEL_ERRORS');
-            const text = JSON.stringify(errs.data ?? {});
-            if (errs.success && text && !/^(\{\}|\[\]|\{"errors":\[\]\}|\{"panels":\[\]\})$/.test(text)) {
-              lines.push(`Panel errors (fix them and apply again): ${text.slice(0, 3000)}`);
-            } else {
-              lines.push('No panel errors reported.');
-            }
-          } catch {
-            // ignore
-          }
-        }
-        return ok(lines.join('\n'));
-      },
-    },
-    {
-      definition: {
-        type: 'function',
-        function: {
-          name: 'get_open_dashboard',
-          description:
-            'The dashboard open on screen, including unsaved changes, as classic dashboard JSON. Read it before changing a dashboard with apply_dashboard.',
-          parameters: { type: 'object', properties: {} },
-        },
-      },
-      run: async () => {
-        if (!liveCommands(api).includes('GET_SPEC')) {
-          return fail('No dashboard is open. Open one with open_dashboard first.');
-        }
-        try {
-          const r = await run(api, 'GET_SPEC');
-          if (!r.success || !r.data?.spec) {
-            return fail(r.error ?? 'Could not read the dashboard.');
-          }
-          return ok(JSON.stringify(v2ToClassic(r.data.spec)));
-        } catch (e) {
-          return fail(e instanceof Error ? e.message : String(e));
-        }
-      },
-    },
-  ];
 }
 
 export interface PatchOp {
@@ -621,8 +416,6 @@ export function applyPatch<T>(doc: T, ops: PatchOp[]): T {
   return out;
 }
 
-export const ALERT_EDIT_TOOL = 'edit_alert_rule';
-
 /** react-hook-form methods of the alert rule form on the page (found through its React fiber). */
 interface RuleFormMethods {
   getValues: (name?: string) => any;
@@ -677,6 +470,36 @@ async function fill(form: RuleFormMethods, changes: Record<string, unknown>) {
     form.setValue(field, value, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
   }
   await form.trigger?.();
+}
+
+/**
+ * Fills the form, then checks a moment later that the values stuck: some forms
+ * load their saved values just after they appear and would overwrite them.
+ */
+async function fillAndKeep(
+  find: () => RuleFormMethods | null,
+  form: RuleFormMethods,
+  changes: Record<string, unknown>,
+  signal: AbortSignal
+): Promise<boolean> {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  let current: RuleFormMethods | null = form;
+  for (let attempt = 0; attempt < 4 && current; attempt++) {
+    await fill(current, changes);
+    await new Promise<void>((resolve, reject) => {
+      const t = setTimeout(resolve, 1000);
+      signal.addEventListener('abort', () => {
+        clearTimeout(t);
+        reject(new DOMException('Aborted', 'AbortError'));
+      });
+    });
+    current = find() ?? current;
+    const values = current.getValues();
+    if (Object.entries(changes).every(([k, v]) => same(values[k], v))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 const FORM_FAILED =
@@ -744,66 +567,6 @@ export function ruleFormChanges(args: Record<string, unknown>, current?: Record<
   return out;
 }
 
-function alertEditTool(): ClientTool {
-  return {
-    definition: {
-      type: 'function',
-      function: {
-        name: ALERT_EDIT_TOOL,
-        description:
-          "Change an existing Grafana-managed alert rule WITHOUT saving: opens the rule's edit form with your changes filled in; the user reviews them and clicks Save. Pass only what changes. Labels and annotations are merged into the existing ones (null removes a key); `data` replaces all queries/expressions (same format as alerting_rules_read returns), e.g. to change a threshold send the full data with the new threshold. Read the rule first with alerting_rules_read.",
-        parameters: {
-          type: 'object',
-          properties: {
-            uid: { type: 'string', description: 'Alert rule UID.' },
-            title: { type: 'string' },
-            data: {
-              type: 'array',
-              items: { type: 'object' },
-              description: 'All queries and expressions (replaces them).',
-            },
-            condition: { type: 'string' },
-            folder_uid: { type: 'string' },
-            folder_title: { type: 'string' },
-            group: { type: 'string' },
-            evaluate_every: { type: 'string' },
-            pending_period: { type: 'string' },
-            labels: { type: 'object', description: 'Label changes, merged (null removes).' },
-            annotations: {
-              type: 'object',
-              description: 'Annotation changes, e.g. {summary, description}, merged (null removes).',
-            },
-            no_data_state: { type: 'string', enum: ['NoData', 'Alerting', 'OK', 'KeepLast'] },
-            exec_err_state: { type: 'string', enum: ['Error', 'Alerting', 'OK', 'KeepLast'] },
-            contact_point: { type: 'string' },
-            paused: { type: 'boolean' },
-          },
-          required: ['uid'],
-        },
-      },
-    },
-    run: async (args, signal) => {
-      if (typeof args.uid !== 'string' || !args.uid) {
-        return fail('uid is required.');
-      }
-      goTo(`/alerting/${encodeURIComponent(args.uid)}/edit`);
-      const form = await waitForForm((v) => 'queries' in v && 'name' in v, signal);
-      if (!form) {
-        return fail(FORM_FAILED);
-      }
-      const changes = ruleFormChanges(args, form.getValues());
-      const fields = Object.keys(changes);
-      if (fields.length === 0) {
-        return ok('The edit form is open; no changes were given.');
-      }
-      await fill(form, changes);
-      return ok(
-        `Opened the edit form of alert rule ${args.uid} with these fields changed: ${fields.join(', ')}. Nothing is saved: the user reviews the changes and clicks Save.`
-      );
-    },
-  };
-}
-
 /** Grafana-managed contact points (receivers): title -> resource name (the edit URL's id). */
 async function receiverIdByTitle(title: string): Promise<string | undefined> {
   try {
@@ -815,125 +578,6 @@ async function receiverIdByTitle(title: string): Promise<string | undefined> {
   } catch {
     return undefined;
   }
-}
-
-function contactPointFormTool(): ClientTool {
-  return {
-    definition: {
-      type: 'function',
-      function: {
-        name: 'contact_point_form',
-        description:
-          'Create or change a contact point WITHOUT saving: opens Grafana\'s contact point form filled in; the user reviews and clicks Save. Pass existing_name to edit that contact point (omit it for a new one). integrations replaces the list of integrations: [{type: "email"|"telegram"|"webhook"|"slack"|…, settings: {...}, secure_settings: {...secrets such as bottoken, url for slack}, disable_resolve_message}]. Read contact points first with alerting_manage_routing.',
-        parameters: {
-          type: 'object',
-          properties: {
-            existing_name: { type: 'string', description: 'Name of the contact point to edit; omit to create one.' },
-            name: { type: 'string', description: 'Name (new name when editing).' },
-            integrations: { type: 'array', items: { type: 'object' } },
-          },
-        },
-      },
-    },
-    run: async (args, signal) => {
-      let path = '/alerting/notifications/receivers/new?alertmanager=grafana';
-      if (typeof args.existing_name === 'string' && args.existing_name) {
-        const id = await receiverIdByTitle(args.existing_name);
-        if (!id) {
-          return fail(`No contact point named "${args.existing_name}". Check the names with alerting_manage_routing.`);
-        }
-        path = `/alerting/notifications/receivers/${encodeURIComponent(id)}/edit?alertmanager=grafana`;
-      }
-      goTo(path);
-      const form = await waitForForm((v) => 'items' in v && 'name' in v, signal);
-      if (!form) {
-        return fail(FORM_FAILED);
-      }
-      const changes: Record<string, unknown> = {};
-      if (typeof args.name === 'string' && args.name) {
-        changes.name = args.name;
-      }
-      if (Array.isArray(args.integrations)) {
-        changes.items = (args.integrations as Array<Record<string, any>>).map((it, i) => ({
-          __id: `assistant-${Date.now()}-${i}`,
-          type: it.type ?? 'email',
-          settings: it.settings ?? {},
-          secureSettings: it.secure_settings ?? it.secureSettings ?? {},
-          secureFields: {},
-          disableResolveMessage: Boolean(it.disable_resolve_message ?? it.disableResolveMessage),
-        }));
-      }
-      await fill(form, changes);
-      return ok(
-        `Opened the ${args.existing_name ? `contact point "${args.existing_name}"` : 'new contact point form'} with ${Object.keys(changes).join(', ') || 'no'} changes filled in. Nothing is saved: the user reviews it (they can use Test) and clicks Save.`
-      );
-    },
-  };
-}
-
-function silenceFormTool(): ClientTool {
-  return {
-    definition: {
-      type: 'function',
-      function: {
-        name: 'silence_form',
-        description:
-          'Create or change an alert silence WITHOUT saving: opens Grafana\'s silence form filled in; the user reviews and clicks Save. Pass silence_id to edit an existing silence (from alerting_silences_read). matchers replaces the matchers: [{name, value, operator: "="|"!="|"=~"|"!~"}], e.g. {name: "alertname", value: "pH too low"}. duration like "2h" or "1d" starts now.',
-        parameters: {
-          type: 'object',
-          properties: {
-            silence_id: { type: 'string' },
-            matchers: { type: 'array', items: { type: 'object' } },
-            comment: { type: 'string' },
-            duration: { type: 'string', description: 'e.g. "2h", "1d"; starts now.' },
-            starts_at: { type: 'string', description: 'RFC3339 (instead of duration).' },
-            ends_at: { type: 'string', description: 'RFC3339 (instead of duration).' },
-          },
-        },
-      },
-    },
-    run: async (args, signal) => {
-      const id = typeof args.silence_id === 'string' && args.silence_id ? args.silence_id : '';
-      goTo(
-        id
-          ? `/alerting/silence/${encodeURIComponent(id)}/edit?alertmanager=grafana`
-          : '/alerting/silence/new?alertmanager=grafana'
-      );
-      const form = await waitForForm((v) => 'matchers' in v && 'comment' in v, signal);
-      if (!form) {
-        return fail(FORM_FAILED);
-      }
-      const changes: Record<string, unknown> = {};
-      if (Array.isArray(args.matchers)) {
-        changes.matchers = (args.matchers as Array<Record<string, any>>).map((m) => ({
-          name: String(m.name ?? ''),
-          value: String(m.value ?? ''),
-          operator: m.operator ?? (m.isRegex ? '=~' : '='),
-        }));
-      }
-      if (typeof args.comment === 'string') {
-        changes.comment = args.comment;
-      }
-      const ms = typeof args.duration === 'string' ? durationMs(args.duration) : undefined;
-      if (ms) {
-        const start = new Date();
-        changes.startsAt = start.toISOString();
-        changes.endsAt = new Date(start.getTime() + ms).toISOString();
-        changes.duration = args.duration;
-      } else {
-        if (typeof args.starts_at === 'string') {
-          changes.startsAt = args.starts_at;
-        }
-        if (typeof args.ends_at === 'string') {
-          changes.endsAt = args.ends_at;
-        }
-      }
-      await fill(form, changes);
-      return ok(
-        `Opened the ${id ? `silence ${id}` : 'new silence form'} with ${Object.keys(changes).join(', ') || 'no'} changes filled in. Nothing is saved: the user checks the affected alerts preview and clicks Save.`
-      );
-    },
-  };
 }
 
 /** "90m", "2h", "1d", "1w", "1h30m" -> milliseconds. */
@@ -948,4 +592,748 @@ export function durationMs(text: string): number | undefined {
     matched += m[0];
   }
   return total > 0 && matched.replace(/\s/g, '') === text.trim().replace(/\s/g, '') ? total : undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Symmetric tools: get_current, and open_/create_/edit_<thing> for dashboards,
+// alert rules, contact points and silences (+ open_explore,
+// open_notification_policies). Nothing is ever saved: create_ and edit_ put
+// the change in Grafana's own editor, unsaved, and the user clicks Save.
+//
+// How each one works (and what to re-check when Grafana is upgraded) is in
+// docs/compatibility.md.
+
+type Args = Record<string, any>;
+
+function tool(
+  name: string,
+  description: string,
+  properties: Record<string, unknown>,
+  required: string[],
+  runFn: ClientTool['run']
+): ClientTool {
+  return {
+    definition: {
+      type: 'function',
+      function: {
+        name,
+        description,
+        parameters: { type: 'object', properties, ...(required.length ? { required } : {}) },
+      },
+    },
+    run: runFn,
+  };
+}
+
+const UNSAVED = 'Nothing is saved: the user reviews it and clicks Save.';
+
+// --- dashboards (Dashboard Mutation API: GET_SPEC / APPLY_SPEC) -------------
+
+function onDashboardPath(uid?: string): boolean {
+  const p = locationService.getLocation().pathname;
+  return uid ? p.startsWith(`/d/${uid}`) : /^\/d\/|^\/dashboard\/new/.test(p);
+}
+
+async function applyDashboard(
+  api: DashboardMutationAPI,
+  typeOf: DatasourceTypeOf,
+  dash: Args,
+  isNew: boolean
+): Promise<ToolResult> {
+  const { spec, warnings } = classicToV2(JSON.parse(JSON.stringify(dash)), typeOf);
+  if (!isNew) {
+    // Keep what the classic JSON doesn't carry back (variables, annotations).
+    try {
+      const cur = (await run(api, 'GET_SPEC')).data?.spec;
+      if (cur && !dash.templating) {
+        spec.variables = cur.variables ?? [];
+      }
+      if (cur?.annotations?.length) {
+        spec.annotations = cur.annotations;
+      }
+    } catch {
+      // keep the converted defaults
+    }
+  }
+  let applied: { success?: boolean; error?: string };
+  try {
+    applied = await run(api, 'APPLY_SPEC', { spec, validate: true });
+  } catch (e) {
+    return fail(`APPLY_SPEC failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (!applied.success) {
+    return fail(`The dashboard was not applied: ${applied.error ?? 'unknown error'}. Fix the JSON and try again.`);
+  }
+  const lines = [
+    `Applied "${spec.title}" (${Object.keys(spec.elements).length} panels, time ${spec.timeSettings.from} to ${spec.timeSettings.to}). ${UNSAVED}`,
+    ...warnings.map((w) => `Warning: ${w}`),
+  ];
+  if (liveCommands(api).includes('GET_PANEL_ERRORS')) {
+    await new Promise((r) => setTimeout(r, 2500));
+    try {
+      const errs = await run(api, 'GET_PANEL_ERRORS');
+      const text = JSON.stringify(errs.data ?? {});
+      if (errs.success && text && !/^(\{\}|\[\]|\{"errors":\[\]\}|\{"panels":\[\]\})$/.test(text)) {
+        lines.push(`Panel errors (fix them with edit_dashboard): ${text.slice(0, 3000)}`);
+      } else {
+        lines.push('No panel errors reported.');
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return ok(lines.join('\n'));
+}
+
+/** Waits until the dashboard the mutation API edits passes `test` (the old one can linger briefly after navigating). */
+async function waitForScene(
+  api: DashboardMutationAPI,
+  signal: AbortSignal,
+  test: (spec: Args) => boolean,
+  ms = 15000
+): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    try {
+      const spec = (await run(api, 'GET_SPEC')).data?.spec;
+      if (spec && test(spec)) {
+        return true;
+      }
+    } catch {
+      // not ready yet
+    }
+    await new Promise<void>((resolve, reject) => {
+      const t = setTimeout(resolve, 250);
+      signal.addEventListener('abort', () => {
+        clearTimeout(t);
+        reject(new DOMException('Aborted', 'AbortError'));
+      });
+    });
+  }
+  return false;
+}
+
+function dashboardTools(api: DashboardMutationAPI, typeOf: DatasourceTypeOf): ClientTool[] {
+  const open = async (uid: string, signal: AbortSignal): Promise<string[] | null> => {
+    if (onDashboardPath(uid)) {
+      return waitForDashboard(api, signal);
+    }
+    if (!(await navigate(`/d/${encodeURIComponent(uid)}`, signal))) {
+      return null;
+    }
+    const cmds = await waitForDashboard(api, signal);
+    const saved = await fetch(`/api/dashboards/uid/${encodeURIComponent(uid)}`, { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+    if (saved?.dashboard?.title) {
+      await waitForScene(api, signal, (spec) => spec.title === saved.dashboard.title);
+    }
+    return cmds;
+  };
+  return [
+    tool(
+      'open_dashboard',
+      'Open a dashboard for the user, without changing it.',
+      { uid: { type: 'string' } },
+      ['uid'],
+      async (args, signal) => {
+        if (typeof args.uid !== 'string' || !args.uid) {
+          return fail('uid is required');
+        }
+        await open(args.uid, signal);
+        return ok(`Opened dashboard ${args.uid}. get_current returns it (with any unsaved changes).`);
+      }
+    ),
+    tool(
+      'create_dashboard',
+      'Create a dashboard, unsaved: opens a new dashboard and builds it from classic Grafana dashboard JSON in one go (title, description, tags, time {from, to}, refresh, panels [{id, type, title, gridPos {x, y, w, h} (24 columns), datasource {type, uid}, targets [...], fieldConfig {defaults {unit, ...}, overrides}, options, transformations}], rows as panels of type "row"). Pick a time range that shows the data. ' +
+        UNSAVED +
+        ' Reports panel errors.',
+      { dashboard: { type: 'object', description: 'Classic dashboard JSON.' }, folder_uid: { type: 'string' } },
+      ['dashboard'],
+      async (args, signal) => {
+        if (!args.dashboard || typeof args.dashboard !== 'object') {
+          return fail('dashboard (classic dashboard JSON) is required.');
+        }
+        const folder =
+          typeof args.folder_uid === 'string' && args.folder_uid
+            ? `?folderUid=${encodeURIComponent(args.folder_uid)}`
+            : '';
+        if (!(await navigate(`/dashboard/new${folder}`, signal))) {
+          return fail(BLOCKED);
+        }
+        const cmds = await waitForDashboard(api, signal);
+        // The new dashboard is empty; make sure it (not the previous one) is the one being edited.
+        const ready = await waitForScene(api, signal, (spec) => Object.keys(spec.elements ?? {}).length === 0);
+        if (!cmds.includes('APPLY_SPEC') || !ready) {
+          return fail('The new dashboard did not open for editing.');
+        }
+        return applyDashboard(api, typeOf, args.dashboard, true);
+      }
+    ),
+    tool(
+      'edit_dashboard',
+      'Change a dashboard, unsaved (opens it if uid is given and it is not open). Either `operations`: JSON Patch on its classic JSON (as get_current returns it), e.g. {op: "replace", path: "/panels/id=4/fieldConfig/defaults/unit", value: "percent"} ("id=N" selects the panel with that id, "-" appends) - best for small changes; or `dashboard`: the whole changed classic JSON. ' +
+        UNSAVED +
+        ' Reports panel errors.',
+      {
+        uid: { type: 'string', description: 'Dashboard UID (default: the open dashboard).' },
+        operations: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              op: { type: 'string', enum: ['add', 'replace', 'remove'] },
+              path: { type: 'string' },
+              value: {},
+            },
+            required: ['op', 'path'],
+          },
+        },
+        dashboard: { type: 'object', description: 'Whole classic dashboard JSON (instead of operations).' },
+      },
+      [],
+      async (args, signal) => {
+        if (typeof args.uid === 'string' && args.uid && (await open(args.uid, signal)) === null) {
+          return fail(BLOCKED);
+        }
+        if (!liveCommands(api).includes('APPLY_SPEC') || !onDashboardPath()) {
+          return fail('No dashboard is open. Pass uid, or open it with open_dashboard.');
+        }
+        let dash = args.dashboard as Args | undefined;
+        if (!dash && Array.isArray(args.operations)) {
+          const cur = await run(api, 'GET_SPEC');
+          if (!cur.success || !cur.data?.spec) {
+            return fail(cur.error ?? 'Could not read the open dashboard.');
+          }
+          try {
+            dash = applyPatch(v2ToClassic(cur.data.spec), args.operations as PatchOp[]);
+          } catch (e) {
+            return fail(
+              `${e instanceof Error ? e.message : String(e)}. Read the dashboard with get_current to check the paths.`
+            );
+          }
+        }
+        if (!dash || typeof dash !== 'object') {
+          return fail('Pass operations (JSON Patch) or dashboard (whole classic JSON).');
+        }
+        return applyDashboard(api, typeOf, dash, false);
+      }
+    ),
+  ];
+}
+
+// --- alert rules (new: ?defaults= URL prefill; edit: form state) ------------
+
+const isRuleForm = (v: Args) => 'queries' in v && 'name' in v && 'condition' in v;
+
+const RULE_ARGS = {
+  title: { type: 'string', description: 'Rule name.' },
+  data: {
+    type: 'array',
+    items: { type: 'object' },
+    description: 'All queries and expressions, Grafana-managed rule data format (see alerting_rules_read).',
+  },
+  condition: { type: 'string', description: 'refId of the condition, e.g. "C".' },
+  folder_uid: { type: 'string' },
+  folder_title: { type: 'string' },
+  group: { type: 'string', description: 'Evaluation group.' },
+  evaluate_every: { type: 'string', description: 'e.g. "1m".' },
+  pending_period: { type: 'string', description: 'e.g. "5m".' },
+  labels: { type: 'object', description: 'Label key/values (edit: merged, null removes).' },
+  annotations: {
+    type: 'object',
+    description: 'e.g. {summary, description, runbook_url} (edit: merged, null removes).',
+  },
+  no_data_state: { type: 'string', enum: ['NoData', 'Alerting', 'OK', 'KeepLast'] },
+  exec_err_state: { type: 'string', enum: ['Error', 'Alerting', 'OK', 'KeepLast'] },
+  contact_point: { type: 'string', description: 'Contact point to notify.' },
+  paused: { type: 'boolean' },
+};
+
+function alertRuleTools(): ClientTool[] {
+  return [
+    tool(
+      'open_alert_rule',
+      'Open an alert rule (its view page) for the user, without changing it.',
+      { uid: { type: 'string' } },
+      ['uid'],
+      async (args, signal) => {
+        if (typeof args.uid !== 'string' || !args.uid) {
+          return fail('uid is required');
+        }
+        if (!(await navigate(`/alerting/grafana/${encodeURIComponent(args.uid)}/view`, signal))) {
+          return fail(BLOCKED);
+        }
+        return ok(`Opened alert rule ${args.uid}.`);
+      }
+    ),
+    tool(
+      'create_alert_rule',
+      'Create a Grafana-managed alert rule, unsaved: opens the new alert rule form filled in. `data` is usually the data query (refId A, datasourceUid, relativeTimeRange {from: seconds, to: 0}, model), a reduce expression (B, datasourceUid "__expr__", model {type: "reduce", expression: "A", reducer: "last"}) and a threshold (C, model {type: "threshold", expression: "B", conditions: [{evaluator: {type: "gt", params: [value]}}]}), condition "C". ' +
+        UNSAVED,
+      RULE_ARGS,
+      ['title', 'data', 'condition'],
+      async (args, signal) => {
+        if (!Array.isArray(args.data) || args.data.length === 0 || typeof args.title !== 'string') {
+          return fail('title, data (non-empty array) and condition are required.');
+        }
+        if (!(await navigate(alertDraftUrl(args), signal))) {
+          return fail(BLOCKED);
+        }
+        const form = await waitForForm(
+          (v) => isRuleForm(v) && locationService.getLocation().pathname.startsWith('/alerting/new'),
+          signal
+        );
+        // The URL prefill is official; if a Grafana version ignores it, fill the form instead.
+        if (form && form.getValues('name') !== args.title) {
+          await fillAndKeep(() => findForm(isRuleForm), form, ruleFormChanges(args, form.getValues()), signal);
+        }
+        return ok(
+          `Opened the new alert rule form filled in with "${args.title}". ${UNSAVED} Tell them to check the query preview and threshold.`
+        );
+      }
+    ),
+    tool(
+      'edit_alert_rule',
+      'Change an existing Grafana-managed alert rule, unsaved: opens its edit form with your changes filled in. Pass only what changes; labels/annotations merge (null removes a key); `data` replaces all queries/expressions (read the rule first with alerting_rules_read or get_current). ' +
+        UNSAVED,
+      { uid: { type: 'string', description: 'Alert rule UID.' }, ...RULE_ARGS },
+      ['uid'],
+      async (args, signal) => {
+        if (typeof args.uid !== 'string' || !args.uid) {
+          return fail('uid is required.');
+        }
+        if (!(await navigate(`/alerting/${encodeURIComponent(args.uid)}/edit`, signal))) {
+          return fail(BLOCKED);
+        }
+        // The edit form doesn't carry the rule uid (13.4 leaves it empty): recognise it by
+        // the page and the rule's saved title, so the previous page's form is never filled.
+        const saved = await fetch(`/api/v1/provisioning/alert-rules/${encodeURIComponent(args.uid)}`, {
+          credentials: 'same-origin',
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
+        const isThisRule = (v: Args) =>
+          isRuleForm(v) &&
+          locationService.getLocation().pathname.includes(`/${args.uid}/edit`) &&
+          (!saved?.title || v.name === saved.title || v.uid === args.uid);
+        const form = await waitForForm(isThisRule, signal);
+        if (!form) {
+          return fail(FORM_FAILED);
+        }
+        const changes = ruleFormChanges(args, form.getValues());
+        if (!(await fillAndKeep(() => findForm(isRuleForm), form, changes, signal))) {
+          return fail(FORM_FAILED);
+        }
+        return ok(
+          `Opened the edit form of alert rule ${args.uid} with ${Object.keys(changes).join(', ') || 'no'} changes. ${UNSAVED}`
+        );
+      }
+    ),
+  ];
+}
+
+// --- contact points (form state; edit URL needs the receiver resource name) --
+
+const isContactPointForm = (v: Args) => 'items' in v && 'name' in v && Array.isArray(v.items);
+
+/** Merges integration changes into the form's items: with index -> update, without -> append, remove: true -> delete. */
+export function mergeIntegrations(items: Args[], changes: Args[]): Args[] {
+  const out: Args[] = items.map((i) => ({
+    ...i,
+    settings: { ...(i.settings ?? {}) },
+    secureSettings: { ...(i.secureSettings ?? {}) },
+  }));
+  const removed = new Set<number>();
+  changes.forEach((c, n) => {
+    const patch = {
+      ...(c.type ? { type: c.type } : {}),
+      ...(c.disable_resolve_message !== undefined ? { disableResolveMessage: Boolean(c.disable_resolve_message) } : {}),
+    };
+    if (typeof c.index === 'number' && out[c.index]) {
+      if (c.remove) {
+        removed.add(c.index);
+        return;
+      }
+      Object.assign(out[c.index], patch);
+      Object.assign(out[c.index].settings, c.settings ?? {});
+      Object.assign(out[c.index].secureSettings, c.secure_settings ?? {});
+    } else if (!c.remove) {
+      out.push({
+        __id: `assistant-${Date.now()}-${n}`,
+        type: c.type ?? 'email',
+        settings: c.settings ?? {},
+        secureSettings: c.secure_settings ?? {},
+        secureFields: {},
+        disableResolveMessage: Boolean(c.disable_resolve_message),
+      });
+    }
+  });
+  return out.filter((_, i) => !removed.has(i));
+}
+
+const INTEGRATIONS_ARG = {
+  type: 'array',
+  description:
+    'Integrations: [{index (edit: which existing one, 0-based; omit to add), type ("email"|"telegram"|"webhook"|"slack"|...), settings {...} (merged), secure_settings {...secrets, e.g. bottoken} , disable_resolve_message, remove: true}]',
+  items: { type: 'object' },
+};
+
+function contactPointTools(): ClientTool[] {
+  const openPath = async (name: string) => {
+    const id = await receiverIdByTitle(name);
+    return id ? `/alerting/notifications/receivers/${encodeURIComponent(id)}/edit?alertmanager=grafana` : null;
+  };
+  return [
+    tool(
+      'open_contact_point',
+      'Open a contact point (its edit page) for the user, without changing it.',
+      { name: { type: 'string' } },
+      ['name'],
+      async (args, signal) => {
+        const path = await openPath(String(args.name ?? ''));
+        if (!path) {
+          return fail(`No contact point named "${args.name}". Check the names with alerting_manage_routing.`);
+        }
+        if (!(await navigate(path, signal))) {
+          return fail(BLOCKED);
+        }
+        return ok(`Opened contact point "${args.name}".`);
+      }
+    ),
+    tool(
+      'create_contact_point',
+      'Create a contact point, unsaved: opens the new contact point form filled in. ' +
+        UNSAVED +
+        ' (They can use Test first.)',
+      { name: { type: 'string' }, integrations: INTEGRATIONS_ARG },
+      ['name', 'integrations'],
+      async (args, signal) => {
+        if (!(await navigate('/alerting/notifications/receivers/new?alertmanager=grafana', signal))) {
+          return fail(BLOCKED);
+        }
+        const form = await waitForForm((v) => isContactPointForm(v) && !v.name, signal);
+        if (!form) {
+          return fail(FORM_FAILED);
+        }
+        // The new form starts with one empty email integration: replace it.
+        await fillAndKeep(
+          () => findForm(isContactPointForm),
+          form,
+          {
+            name: String(args.name ?? ''),
+            items: mergeIntegrations([], Array.isArray(args.integrations) ? args.integrations : []),
+          },
+          signal
+        );
+        return ok(`Opened the new contact point form filled in with "${args.name}". ${UNSAVED}`);
+      }
+    ),
+    tool(
+      'edit_contact_point',
+      'Change a contact point, unsaved: opens its edit form with your changes filled in. Integration changes merge into the existing ones by index (read them first with get_current or alerting_manage_routing). ' +
+        UNSAVED,
+      {
+        name: { type: 'string', description: 'Current name.' },
+        new_name: { type: 'string' },
+        integrations: INTEGRATIONS_ARG,
+      },
+      ['name'],
+      async (args, signal) => {
+        const path = await openPath(String(args.name ?? ''));
+        if (!path) {
+          return fail(`No contact point named "${args.name}". Check the names with alerting_manage_routing.`);
+        }
+        if (!(await navigate(path, signal))) {
+          return fail(BLOCKED);
+        }
+        const form = await waitForForm((v) => isContactPointForm(v) && v.name === args.name, signal);
+        if (!form) {
+          return fail(FORM_FAILED);
+        }
+        const changes: Args = {};
+        if (typeof args.new_name === 'string' && args.new_name) {
+          changes.name = args.new_name;
+        }
+        if (Array.isArray(args.integrations)) {
+          changes.items = mergeIntegrations(form.getValues('items') ?? [], args.integrations);
+        }
+        await fillAndKeep(() => findForm(isContactPointForm), form, changes, signal);
+        return ok(
+          `Opened contact point "${args.name}" with ${Object.keys(changes).join(', ') || 'no'} changes filled in. ${UNSAVED}`
+        );
+      }
+    ),
+  ];
+}
+
+// --- silences (form state) ------------------------------------------------
+
+const isSilenceForm = (v: Args) => 'matchers' in v && 'comment' in v;
+
+const SILENCE_ARGS = {
+  matchers: {
+    type: 'array',
+    items: { type: 'object' },
+    description:
+      '[{name, value, operator: "="|"!="|"=~"|"!~"}], e.g. {name: "alertname", value: "pH too low"} (replaces the matchers).',
+  },
+  comment: { type: 'string' },
+  duration: { type: 'string', description: 'e.g. "2h", "1d" (starts now).' },
+  starts_at: { type: 'string', description: 'RFC3339 (instead of duration).' },
+  ends_at: { type: 'string', description: 'RFC3339 (instead of duration).' },
+};
+
+export function silenceChanges(args: Args): Args {
+  const changes: Args = {};
+  if (Array.isArray(args.matchers)) {
+    changes.matchers = args.matchers.map((m: Args) => ({
+      name: String(m.name ?? ''),
+      value: String(m.value ?? ''),
+      operator: m.operator ?? (m.isRegex ? '=~' : '='),
+    }));
+  }
+  if (typeof args.comment === 'string') {
+    changes.comment = args.comment;
+  }
+  const ms = typeof args.duration === 'string' ? durationMs(args.duration) : undefined;
+  if (ms) {
+    const start = new Date();
+    changes.startsAt = start.toISOString();
+    changes.endsAt = new Date(start.getTime() + ms).toISOString();
+    changes.duration = args.duration;
+  } else {
+    if (typeof args.starts_at === 'string') {
+      changes.startsAt = args.starts_at;
+    }
+    if (typeof args.ends_at === 'string') {
+      changes.endsAt = args.ends_at;
+    }
+  }
+  return changes;
+}
+
+function silenceTools(): ClientTool[] {
+  const fillSilence = async (path: string, id: string, args: Args, signal: AbortSignal, what: string) => {
+    if (!(await navigate(path, signal))) {
+      return fail(BLOCKED);
+    }
+    const form = await waitForForm((v) => isSilenceForm(v) && (v.id ?? '') === id, signal);
+    if (!form) {
+      return fail(FORM_FAILED);
+    }
+    const changes = silenceChanges(args);
+    await fillAndKeep(() => findForm(isSilenceForm), form, changes, signal);
+    return ok(
+      `Opened ${what} with ${Object.keys(changes).join(', ') || 'no'} changes filled in. ${UNSAVED} (The form previews which alerts it affects.)`
+    );
+  };
+  return [
+    tool(
+      'open_silence',
+      'Open a silence for the user, without changing it.',
+      { id: { type: 'string' } },
+      ['id'],
+      async (args, signal) => {
+        if (
+          !(await navigate(
+            `/alerting/silence/${encodeURIComponent(String(args.id ?? ''))}/view?alertmanager=grafana`,
+            signal
+          ))
+        ) {
+          return fail(BLOCKED);
+        }
+        return ok(`Opened silence ${args.id}.`);
+      }
+    ),
+    tool(
+      'create_silence',
+      'Create an alert silence, unsaved: opens the new silence form filled in. ' + UNSAVED,
+      SILENCE_ARGS,
+      ['matchers'],
+      (args, signal) =>
+        fillSilence('/alerting/silence/new?alertmanager=grafana', '', args, signal, 'the new silence form')
+    ),
+    tool(
+      'edit_silence',
+      'Change a silence, unsaved: opens its edit form with your changes filled in (ids from alerting_silences_read). ' +
+        UNSAVED,
+      { id: { type: 'string' }, ...SILENCE_ARGS },
+      ['id'],
+      (args, signal) =>
+        fillSilence(
+          `/alerting/silence/${encodeURIComponent(String(args.id ?? ''))}/edit?alertmanager=grafana`,
+          String(args.id ?? ''),
+          args,
+          signal,
+          `silence ${args.id}`
+        )
+    ),
+  ];
+}
+
+// --- explore and notification policies (open only) --------------------------
+
+export function exploreUrl(args: Args, typeOf: DatasourceTypeOf): string {
+  const uid = String(args.datasource_uid ?? '');
+  const type = typeOf(uid);
+  const queries = (Array.isArray(args.queries) && args.queries.length ? args.queries : [{}]).map(
+    (q: Args, i: number) => ({
+      refId: q.refId ?? String.fromCharCode(65 + i),
+      datasource: { uid, ...(type ? { type } : {}) },
+      ...q,
+    })
+  );
+  const panes = {
+    a: { datasource: uid, queries, range: { from: String(args.from ?? 'now-1h'), to: String(args.to ?? 'now') } },
+  };
+  return `/explore?schemaVersion=1&panes=${encodeURIComponent(JSON.stringify(panes))}&orgId=1`;
+}
+
+function otherTools(typeOf: DatasourceTypeOf): ClientTool[] {
+  return [
+    tool(
+      'open_explore',
+      'Open Explore for the user with a query (and time range) filled in, e.g. to show raw data behind a panel. Nothing to save.',
+      {
+        datasource_uid: { type: 'string' },
+        queries: {
+          type: 'array',
+          items: { type: 'object' },
+          description: 'Queries in the data source format, e.g. [{rawSql, format: "table"}].',
+        },
+        from: { type: 'string', description: 'e.g. "now-24h".' },
+        to: { type: 'string' },
+      },
+      ['datasource_uid'],
+      async (args, signal) => {
+        if (!(await navigate(exploreUrl(args, typeOf), signal))) {
+          return fail(BLOCKED);
+        }
+        return ok('Opened Explore with the query.');
+      }
+    ),
+    tool(
+      'open_notification_policies',
+      'Open the notification policies page (who gets which alerts). Editing them is left to the user.',
+      {},
+      [],
+      async (_args, signal) => {
+        if (!(await navigate('/alerting/routes', signal))) {
+          return fail(BLOCKED);
+        }
+        return ok('Opened notification policies.');
+      }
+    ),
+  ];
+}
+
+// --- get_current -------------------------------------------------------------
+
+/** What is open right now, including unsaved changes (also used for "attach what's on screen"). */
+export async function currentView(api: DashboardMutationAPI | undefined): Promise<Args> {
+  const loc = locationService.getLocation();
+  const path = loc.pathname;
+  const page = { path, query: loc.search, title: document.title };
+  if (api && /^\/d\/|^\/dashboard\/new/.test(path) && liveCommands(api).includes('GET_SPEC')) {
+    const r = await run(api, 'GET_SPEC');
+    if (r.success && r.data?.spec) {
+      return {
+        kind: 'dashboard',
+        uid: path.split('/')[2] === 'new' ? undefined : path.split('/')[2],
+        page,
+        dashboard: v2ToClassic(r.data.spec),
+      };
+    }
+  }
+  let m = path.match(/^\/alerting\/grafana\/([^/]+)\/view/);
+  if (m) {
+    const rule = await fetch(`/api/v1/provisioning/alert-rules/${m[1]}`, { credentials: 'same-origin' })
+      .then((x) => (x.ok ? x.json() : null))
+      .catch(() => null);
+    return { kind: 'alert_rule', mode: 'view', uid: m[1], page, rule };
+  }
+  m = path.match(/^\/alerting\/silence\/([^/]+)\/view/);
+  if (m) {
+    const silence = await fetch(`/api/alertmanager/grafana/api/v2/silence/${m[1]}`, { credentials: 'same-origin' })
+      .then((x) => (x.ok ? x.json() : null))
+      .catch(() => null);
+    return { kind: 'silence', mode: 'view', id: m[1], page, silence };
+  }
+  const rule = findForm(isRuleForm);
+  if (rule) {
+    const { queries, ...rest } = rule.getValues();
+    return {
+      kind: 'alert_rule',
+      mode: /\/new/.test(path) ? 'new (unsaved form)' : 'edit (unsaved form)',
+      page,
+      form: { ...rest, data: queries },
+    };
+  }
+  const cp = findForm(isContactPointForm);
+  if (cp) {
+    const v = cp.getValues();
+    return {
+      kind: 'contact_point',
+      mode: /\/new/.test(path) ? 'new (unsaved form)' : 'edit (unsaved form)',
+      page,
+      form: {
+        name: v.name,
+        integrations: (v.items ?? []).map((i: Args, index: number) => ({
+          index,
+          type: i.type,
+          settings: i.settings,
+          secrets_set: Object.keys(i.secureFields ?? {}).filter((k) => i.secureFields[k]),
+          disable_resolve_message: i.disableResolveMessage,
+        })),
+      },
+    };
+  }
+  const sil = findForm(isSilenceForm);
+  if (sil) {
+    const { matchers, comment, startsAt, endsAt, duration } = sil.getValues();
+    return {
+      kind: 'silence',
+      mode: /\/new/.test(path) ? 'new (unsaved form)' : 'edit (unsaved form)',
+      page,
+      form: { matchers, comment, startsAt, endsAt, duration },
+    };
+  }
+  if (path.startsWith('/explore')) {
+    try {
+      return { kind: 'explore', page, panes: JSON.parse(new URLSearchParams(loc.search).get('panes') ?? '{}') };
+    } catch {
+      // fall through
+    }
+  }
+  return { kind: 'page', page };
+}
+
+function getCurrentTool(api: DashboardMutationAPI | undefined): ClientTool {
+  return tool(
+    'get_current',
+    'What the user has open right now, including unsaved changes: the dashboard (classic JSON), the alert rule / contact point / silence being edited (form values), a rule or silence being viewed, the Explore query, or else the page path and title. Read it before editing what is open.',
+    {},
+    [],
+    async () => {
+      try {
+        return ok(truncate(JSON.stringify(await currentView(api))));
+      } catch (e) {
+        return fail(e instanceof Error ? e.message : String(e));
+      }
+    }
+  );
+}
+
+function grafanaThingTools(env: ClientToolEnv): ClientTool[] {
+  const typeOf = env.datasourceTypeOf ?? (() => undefined);
+  return [
+    getCurrentTool(env.mutationApi),
+    ...(env.mutationApi ? dashboardTools(env.mutationApi, typeOf) : []),
+    ...alertRuleTools(),
+    ...contactPointTools(),
+    ...silenceTools(),
+    ...otherTools(typeOf),
+  ];
 }

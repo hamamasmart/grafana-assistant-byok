@@ -60,8 +60,8 @@ Events `open-extension-sidebar` / `toggle-extension-sidebar` / `close-extension-
 | Inline generation: `window.__grafanaAssistantInlineFactory__(origin, config)` → `{ sendPrompt({ prompt, systemPrompt, tools, agentName, agentId, onStart, onDelta, onComplete, onError }), cancel() }`, plus `__grafanaAssistantInlineInitializer__`. Used by `useInlineAssistant`, `AITextArea`, `AITextInput` | ✅ registered at preload |
 | Exposed component `grafana-assistant-app/standalone-prompt/v1` (dashboard landing prompt: `onSubmit(prompt, contextItems)`, `placeholder`, `mode`, `hideModeSelector`, `hostContextItems`, `onHostContextItemRemove`, `renderHostActions`, `focusRequest`) | ✅ |
 | Exposed component `grafana-assistant-app/grot-topic/v1` | 🟡 says grots aren't available (Grafana Cloud only) |
-| Assistant preview dashboards: user storage `grafana-assistant-app`, base64 key, loaded by core `loadAssistantPreviewDashboard` | ✅ preview before saving |
-| Dashboard Mutation API calls from `callerPluginId === 'grafana-assistant-app'` (core records them as assistant edits, `withAssistantWrite`) | ✅ live editing of the open dashboard; commands become tools from `getAvailableCommands()` + `getPayloadSchema()` |
+| Assistant preview dashboards: user storage `grafana-assistant-app`, base64 key, loaded by core `loadAssistantPreviewDashboard` | 🟡 only used when the Dashboard Mutation API is unavailable (the preview page has no Save) |
+| Dashboard Mutation API calls from `callerPluginId === 'grafana-assistant-app'` (core records them as assistant edits, `withAssistantWrite`) | ✅ `create_dashboard`/`edit_dashboard` apply classic dashboard JSON (converted to v2) with `APPLY_SPEC`, unsaved; `get_current` reads it with `GET_SPEC`. See `docs/compatibility.md` |
 
 ## Settings our replacement adds
 

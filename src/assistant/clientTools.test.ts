@@ -5,20 +5,34 @@ import {
   buildClientTools,
   dashboardToOpen,
   durationMs,
+  exploreUrl,
+  mergeIntegrations,
+  silenceChanges,
   ruleFormChanges,
   safeGrafanaPath,
 } from './clientTools';
 import { classicToV2 } from './dashboardJson';
 
+// A router that moves to the pushed path (tools wait until the page changed).
+const router = { path: '/d/abc' };
 jest.mock('@grafana/runtime', () => ({
-  locationService: { push: jest.fn(), getLocation: () => ({ pathname: '/d/abc', search: '?x=1' }) },
+  locationService: {
+    push: jest.fn((p: string) => {
+      router.path = p.split('?')[0];
+    }),
+    getLocation: () => ({ pathname: router.path, search: '?x=1' }),
+  },
+  getAppEvents: () => ({ publish: jest.fn() }),
 }));
 
 const names = (tools: ReturnType<typeof buildClientTools>) => tools.map((t) => t.definition.function.name);
 const signal = new AbortController().signal;
 
 describe('client tools', () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    router.path = '/d/abc';
+  });
 
   it('only navigates to in-app paths', async () => {
     expect(safeGrafanaPath('/d/abc')).toBe('/d/abc');
@@ -37,7 +51,7 @@ describe('client tools', () => {
     expect(dashboardToOpen('search_dashboards', '{"uid":"x"}', '/')).toBeNull();
   });
 
-  it('edits dashboards only through apply_dashboard: patches apply to the open dashboard, unsaved', async () => {
+  it('edits the open dashboard with edit_dashboard (JSON Patch), unsaved, and reads it with get_current', async () => {
     const openSpec = classicToV2({
       title: 'Kit4',
       time: { from: 'now-7d', to: 'now' },
@@ -59,14 +73,18 @@ describe('client tools', () => {
       ),
     };
     const tools = buildClientTools({ mutationApi: api });
-    expect(names(tools)).toEqual(expect.arrayContaining(['apply_dashboard', 'get_open_dashboard']));
+    expect(names(tools)).toEqual(
+      expect.arrayContaining(['get_current', 'open_dashboard', 'create_dashboard', 'edit_dashboard'])
+    );
     expect(names(tools)).not.toContain('dashboard_execute');
     expect(names(tools)).not.toContain('dashboard_commands');
 
-    const read = tools.find((t) => t.definition.function.name === 'get_open_dashboard')!;
-    expect(JSON.parse((await read.run({}, signal)).text).panels[0]).toMatchObject({ id: 4, title: 'pH' });
+    const read = tools.find((t) => t.definition.function.name === 'get_current')!;
+    const current = JSON.parse((await read.run({}, signal)).text);
+    expect(current).toMatchObject({ kind: 'dashboard', uid: 'abc' });
+    expect(current.dashboard.panels[0]).toMatchObject({ id: 4, title: 'pH' });
 
-    const apply = tools.find((t) => t.definition.function.name === 'apply_dashboard')!;
+    const apply = tools.find((t) => t.definition.function.name === 'edit_dashboard')!;
     const result = await apply.run(
       { operations: [{ op: 'replace', path: '/panels/id=4/fieldConfig/defaults/unit', value: 'percent' }] },
       signal
@@ -142,19 +160,20 @@ describe('client tools', () => {
       getAvailableCommands: () =>
         mounted ? ['RENDER_PLAN', 'ADD_PANEL', 'UPDATE_DASHBOARD_SETTINGS'] : ['RENDER_PLAN'],
       getPayloadSchema: () => null,
-      execute: jest.fn(async () => ({ success: true })),
+      execute: jest.fn(async (m: { type: string }) =>
+        m.type === 'GET_SPEC' ? { success: true, data: { spec: { elements: {} } } } : { success: true }
+      ),
     };
     const tools = buildClientTools({ mutationApi: api });
-    const read = tools.find((t) => t.definition.function.name === 'get_open_dashboard')!;
-    expect((await read.run({}, signal)).text).toContain('No dashboard is open');
+    const read = tools.find((t) => t.definition.function.name === 'get_current')!;
+    expect(JSON.parse((await read.run({}, signal)).text).kind).toBe('page');
 
-    const apply = tools.find((t) => t.definition.function.name === 'apply_dashboard')!;
+    const apply = tools.find((t) => t.definition.function.name === 'create_dashboard')!;
     setTimeout(() => (mounted = true), 50);
     api.getAvailableCommands = () =>
       mounted ? ['RENDER_PLAN', 'ADD_PANEL', 'APPLY_SPEC', 'GET_SPEC'] : ['RENDER_PLAN'];
     const result = await apply.run(
       {
-        new: true,
         dashboard: {
           title: 'Kit4',
           time: { from: 'now-7d', to: 'now' },
@@ -227,5 +246,32 @@ describe('client tools', () => {
     expect(durationMs('1h30m')).toBe(5400000);
     expect(durationMs('1d')).toBe(86400000);
     expect(durationMs('soon')).toBeUndefined();
+  });
+
+  it('merges contact point integrations and builds silence and Explore values', () => {
+    const items = [{ type: 'webhook', settings: { url: 'u' }, secureSettings: {}, disableResolveMessage: false }];
+    expect(mergeIntegrations(items, [{ index: 0, disable_resolve_message: true }])[0]).toMatchObject({
+      type: 'webhook',
+      settings: { url: 'u' },
+      disableResolveMessage: true,
+    });
+    expect(mergeIntegrations(items, [{ type: 'email', settings: { addresses: 'a@b.c' } }])).toHaveLength(2);
+    expect(mergeIntegrations(items, [{ index: 0, remove: true }])).toEqual([]);
+    expect(items[0].disableResolveMessage).toBe(false);
+
+    const sil = silenceChanges({ matchers: [{ name: 'alertname', value: 'x' }], comment: 'c', duration: '2h' });
+    expect(sil.matchers).toEqual([{ name: 'alertname', value: 'x', operator: '=' }]);
+    expect(new Date(sil.endsAt).getTime() - new Date(sil.startsAt).getTime()).toBe(7200000);
+
+    const url = decodeURIComponent(
+      exploreUrl(
+        { datasource_uid: 'pg', queries: [{ rawSql: 'select 1' }], from: 'now-24h' },
+        () => 'grafana-postgresql-datasource'
+      )
+    );
+    expect(url).toContain(
+      '"queries":[{"refId":"A","datasource":{"uid":"pg","type":"grafana-postgresql-datasource"},"rawSql":"select 1"}]'
+    );
+    expect(url).toContain('"range":{"from":"now-24h","to":"now"}');
   });
 });

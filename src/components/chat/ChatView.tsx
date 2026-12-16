@@ -241,6 +241,20 @@ export function ChatView({ variant, request, presentation }: Props) {
       efforts={efforts}
       effort={state.effort}
       onEffortChange={a.setEffort}
+      extraActions={
+        <IconButton
+          name={state.attachScreen ? 'eye' : 'eye-slash'}
+          size="sm"
+          variant={state.attachScreen ? 'primary' : 'secondary'}
+          tooltip={
+            state.attachScreen
+              ? "Attaching what's on screen to each message (dashboard JSON, form values). Click to stop."
+              : "Attach what's on screen to each message (the assistant can also read it itself)"
+          }
+          aria-pressed={state.attachScreen}
+          onClick={() => store.setAttachScreen(!state.attachScreen)}
+        />
+      }
       status={
         a.contextInfo && (
           <ContextMeter

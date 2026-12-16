@@ -21,3 +21,8 @@ node dev/shot.mjs /d/<uid> /tmp/s.png --ask "Summarize this dashboard"   # scrip
 - `LLM_APP`: a different `GF_PLUGINS_PREINSTALL_SYNC` entry for the LLM app.
 
 **Don't copy alerting from a real Grafana into this one** without first replacing its contact points. Otherwise the dev Grafana sends real notifications.
+
+**Compatibility checks**
+- `dev/compat-test.sh [version …]`: starts each Grafana version in Docker (default: the tested ones) with sample data, and calls every tool through the dev-only `window.__assistantTools` hook. It checks the results and that nothing was saved.
+- `dev/check-dashboard-conversion.sh <url> <user:pass>`: compares the dashboard converter with Grafana's own conversion for every dashboard.
+- See [`docs/compatibility.md`](../docs/compatibility.md).

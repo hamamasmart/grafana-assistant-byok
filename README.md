@@ -25,6 +25,8 @@ What's implemented, and what only exists in Grafana Cloud, is listed in [`docs/c
 - Search dashboards, query data sources, read alerts, create and edit dashboards.
 - Tools for data sources you don't have are left out.
 
+**Tools:** `get_current`, and `open_`/`create_`/`edit_` for dashboards, alert rules, contact points and silences. How they work, and what to check when Grafana is upgraded, is in [`docs/compatibility.md`](docs/compatibility.md).
+
 **Saving is left to the user**, as when editing by hand:
 - The assistant edits dashboards live and builds new ones on an unsaved new dashboard; the user saves with Grafana's Save button.
 - New alert rules open filled in, in Grafana's alert rule form.
@@ -53,7 +55,7 @@ What's implemented, and what only exists in Grafana Cloud, is listed in [`docs/c
 **Language**
 - Replies in the language of the user's message.
 
-## Install (Grafana 12+; developed against 13.4)
+## Install (Grafana 13.2+)
 
 ```sh
 GF_PLUGINS_PREINSTALL_SYNC=grafana-assistant-app@<version>@https://github.com/hamamasmart/grafana-assistant-byok/releases/download/v<version>/grafana-assistant-app-<version>.zip,grafana-llm-app@<version>@<zip URL>
@@ -97,8 +99,13 @@ See [`dev/README.md`](dev/README.md): a local Grafana with the plugin mounted, a
 - `src/sdk/`: the Assistant contract (context items, extension manifests, inline generation, exposed components).
 - `src/components/`: the UI.
 
+**Grafana compatibility checks** (before a release, and whenever Grafana is upgraded):
+- `dev/compat-test.sh [version …]` runs every tool against each supported Grafana version in Docker.
+- `dev/check-dashboard-conversion.sh <url> <user:pass>` checks the dashboard converter against Grafana's own conversion.
+- See [`docs/compatibility.md`](docs/compatibility.md) for what to fix when a check fails.
+
 **Release**
-1. Bump `version` in `package.json`.
+1. Run the compatibility checks, then bump `version` in `package.json`.
 2. Push a tag `v<version>`.
 3. The workflow builds the frontend and backends for every platform, and publishes the zip and its checksum.
 

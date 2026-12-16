@@ -26,7 +26,14 @@ import {
   minimumContextSize,
   outputReserve,
 } from '../../assistant/budget';
-import { ClientTool, DashboardMutationAPI, buildClientTools, dashboardToOpen, goTo } from '../../assistant/clientTools';
+import {
+  ClientTool,
+  DashboardMutationAPI,
+  buildClientTools,
+  currentView,
+  dashboardToOpen,
+  goTo,
+} from '../../assistant/clientTools';
 import { PageContext, contextForPrompt, contextFromLocation } from '../../assistant/context';
 import { systemPrompt } from '../../assistant/prompt';
 import { filterToolsByAvailability } from '../../assistant/toolFilter';
@@ -416,6 +423,34 @@ export function useAssistant(opts: { trackPage: boolean }) {
     [assistantConfig, mutationApi, extensions, userStorage, client]
   );
 
+  // Development builds only: lets scripts call the browser tools directly
+  // (dev/compat-test.mjs runs every tool against each Grafana version).
+  useEffect(() => {
+    if (process.env.NODE_ENV !== 'development') {
+      return;
+    }
+    let cancelled = false;
+    buildTools(state.model)
+      .then(({ clientTools }) => {
+        if (cancelled) {
+          return;
+        }
+        (window as unknown as Record<string, unknown>).__assistantTools = {
+          names: clientTools.map((t) => t.definition.function.name),
+          run: (name: string, args: Record<string, unknown> = {}) => {
+            const t = clientTools.find((x) => x.definition.function.name === name);
+            return t
+              ? t.run(args, new AbortController().signal)
+              : Promise.resolve({ text: `no tool ${name}`, isError: true });
+          },
+        };
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [buildTools, state.model]);
+
   // Tool definitions for the context meter (refreshed when the model changes).
   const [toolDefs, setToolDefs] = useState<unknown[]>([]);
   useEffect(() => {
@@ -430,6 +465,10 @@ export function useAssistant(opts: { trackPage: boolean }) {
 
   const env: SendEnv = useMemo(
     () => ({
+      snapshot: async () => {
+        const text = JSON.stringify(await currentView(mutationApi));
+        return text.length > 30000 ? `${text.slice(0, 30000)}…[truncated]` : text;
+      },
       compact: async (conversation, { force, next }, signal) => {
         const model = store.getState().model;
         const modelInfo = assistantConfig?.models.find((m) => m.id === model);
@@ -494,7 +533,7 @@ export function useAssistant(opts: { trackPage: boolean }) {
           contributedModes: extensions.modes,
           skill: skillInfo,
           context: [...pageItems.map(formatItem), ...context],
-          canEditOpenDashboard: Boolean(mutationApi && clientNames.has('apply_dashboard')),
+          canEditOpenDashboard: Boolean(mutationApi && clientNames.has('edit_dashboard')),
           canSee: clientNames.has('look_at_dashboard'),
         });
         // Fixed part of every request; the conversation gets what's left.

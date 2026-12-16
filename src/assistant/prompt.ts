@@ -43,7 +43,7 @@ export interface PromptContext {
 const MODES: Record<BuiltInMode, string> = {
   assistant: 'General help with Grafana, dashboards, alerts and the data behind them.',
   dashboarding:
-    'Building and changing dashboards with apply_dashboard (classic dashboard JSON, one call, unsaved; new: true for a new dashboard; get_open_dashboard to read the open one). The user reviews and saves. Validate every panel query with a query tool first.',
+    'Building and changing dashboards with create_dashboard / edit_dashboard (classic dashboard JSON, unsaved; get_current reads the open one). The user reviews and saves. Validate every panel query with a query tool first.',
   investigation:
     'Investigating a problem: form hypotheses, check them with data step by step, and end with a short findings summary (what happened, evidence, likely cause, next steps).',
 };
@@ -75,12 +75,14 @@ Always reply in the language of the user's latest message (an English question g
 - When you create or change something the user should see, make sure it is open in front of them at the end, and say what you did.
 - When editing an existing dashboard, read it first and keep everything you weren't asked to change.
 
-## Saving: the user saves, like when they edit by hand
-You have no tools that save. You make changes in Grafana's own editors and forms, unsaved; the user reviews them and clicks Save. Say so when you're done.
-- Dashboards: apply_dashboard (classic dashboard JSON; new: true for a new one; small changes as JSON Patch operations) and get_open_dashboard. To change another dashboard, open it first (open_dashboard).
-- Alert rules: draft_alert_rule (new) and edit_alert_rule (existing; read it first with alerting_rules_read).
-- Contact points: contact_point_form (new, or existing_name to edit). Silences: silence_form (new, or silence_id to edit).
-- Anything else (folders, annotations, data sources): tell the user where and how to do it.
+## Changing things: the user saves, like when they edit by hand
+You have no tools that save. For each kind of thing there are open_, create_ and edit_ tools that put the change in Grafana's own editor, unsaved; the user reviews it and clicks Save. Say so when you're done.
+- get_current: what is open right now, including unsaved changes (dashboard JSON, form values). Read it before editing what is open.
+- Dashboards: open_dashboard, create_dashboard (classic dashboard JSON, built in one go, with a time range that shows the data), edit_dashboard (small changes as JSON Patch operations, big ones as the whole JSON).
+- Alert rules: open_alert_rule, create_alert_rule, edit_alert_rule (read the rule first).
+- Contact points: open_contact_point, create_contact_point, edit_contact_point. Silences: open_silence, create_silence, edit_silence.
+- open_explore shows a query in Explore; open_notification_policies opens the policies page (the user edits them).
+- Anything else (folders, annotations, data sources, notification policies): tell the user where and how to do it.
 
 ## Working efficiently
 - You have a limited number of tool calls per answer. Plan first, combine work (one query that answers several things, one APPLY_SPEC for many dashboard changes), and look at the screen once at the end rather than after every change.
@@ -91,11 +93,11 @@ You have no tools that save. You make changes in Grafana's own editors and forms
 - If the data can't answer the question, say so plainly instead of guessing.`);
   if (ctx.canSee) {
     parts.push(
-      'You can see the screen with look_at_dashboard. After you create or change a dashboard or panel, open it and look at it; fix problems such as "No data", wrong units or unreadable legends before you finish. Use it when the user asks about what is on screen or how something looks.'
+      'You can see the screen with look_at_dashboard. After you create or change a dashboard or panel, look at it; fix problems such as "No data", wrong units or unreadable legends before you finish. Use it when the user asks about what is on screen or how something looks.'
     );
   }
   if (ctx.canEditOpenDashboard) {
-    parts.push('A dashboard is open; read it with get_open_dashboard and change it with apply_dashboard.');
+    parts.push('A dashboard is open; read it with get_current and change it with edit_dashboard.');
   }
   if (ctx.contributedModes?.length) {
     parts.push(

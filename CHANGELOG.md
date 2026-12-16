@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.4.0
+
+- **Symmetric tools:**
+  - `get_current` returns what is open, including unsaved changes.
+  - Dashboards, alert rules, contact points and silences each have `open_`, `create_` and `edit_` tools. There are also `open_explore` and `open_notification_policies`.
+  - `create_`/`edit_` put the change in Grafana's own editor, unsaved, and the user saves.
+- **The assistant never saves anything.** The Grafana LLM app's tools that write are not offered. The old Dashboard Mutation command tools (`dashboard_commands`, `dashboard_execute`) are replaced by `create_dashboard`/`edit_dashboard`: classic dashboard JSON, or JSON Patch for small changes.
+- **Edits that keep what you didn't change:**
+  - `edit_alert_rule` merges labels and annotations.
+  - `edit_contact_point` merges integration changes by index.
+  - `edit_silence` changes only the given fields.
+- **"Attach what's on screen" button** in the composer: adds a snapshot of what's open to each message.
+- **Navigation waits** until Grafana is really on the new page (it may be asking about unsaved changes), so a tool never edits the wrong thing.
+- **Compatibility:** tested on Grafana 13.2, 13.3 and 13.4 with `dev/compat-test.sh`. See `docs/compatibility.md` for how each tool works and what to check when Grafana is upgraded.
+
 ## 1.3.1
 
 - **Dashboard editing found the right commands:**
