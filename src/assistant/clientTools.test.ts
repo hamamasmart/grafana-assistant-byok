@@ -1,5 +1,12 @@
 import { locationService } from '@grafana/runtime';
-import { applyPatch, buildClientTools, dashboardToOpen, safeGrafanaPath } from './clientTools';
+import {
+  alertDraftUrl,
+  applyPatch,
+  buildClientTools,
+  dashboardToOpen,
+  ruleFormChanges,
+  safeGrafanaPath,
+} from './clientTools';
 import { classicToV2 } from './dashboardJson';
 
 jest.mock('@grafana/runtime', () => ({
@@ -173,5 +180,44 @@ describe('client tools', () => {
       spec: { rawSql: 'select 1' },
     });
     expect(applied.layout.spec.items[0].spec).toMatchObject({ x: 0, y: 0, width: 12, height: 8 });
+  });
+
+  it('maps alert rule changes to form values, merging labels and annotations', () => {
+    const current = {
+      labels: [
+        { key: 'team', value: 'hamama' },
+        { key: 'old', value: 'x' },
+      ],
+      annotations: [{ key: 'summary', value: 's' }],
+    };
+    const changes = ruleFormChanges(
+      {
+        title: 'pH low',
+        pending_period: '10m',
+        labels: { severity: 'warning', old: null },
+        annotations: { description: 'd' },
+        contact_point: 'Telegram',
+      },
+      current
+    );
+    expect(changes).toMatchObject({
+      name: 'pH low',
+      evaluateFor: '10m',
+      labels: [
+        { key: 'team', value: 'hamama' },
+        { key: 'severity', value: 'warning' },
+      ],
+      annotations: [
+        { key: 'summary', value: 's' },
+        { key: 'description', value: 'd' },
+      ],
+      manualRouting: true,
+    });
+    expect(Object.keys(ruleFormChanges({ uid: 'x' }))).toEqual([]);
+    const url = decodeURIComponent(
+      alertDraftUrl({ title: 'n', data: [{ refId: 'A' }], condition: 'A', labels: { a: '1' } })
+    );
+    expect(url).toContain('"name":"n"');
+    expect(url).toContain('"labels":[{"key":"a","value":"1"}]');
   });
 });

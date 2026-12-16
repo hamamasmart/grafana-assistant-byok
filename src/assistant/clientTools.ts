@@ -309,6 +309,7 @@ export function buildClientTools(env: ClientToolEnv): ClientTool[] {
     ...navigationTools(env.mutationApi),
     ...(env.mutationApi ? mutationTools(env.mutationApi, env.datasourceTypeOf) : []),
     alertDraftTool(),
+    alertEditTool(),
     ...(env.functions ? functionTools(env.functions) : []),
     // Previews only when live editing isn't available (the preview page has no Save button).
     ...(env.userStorage && !env.mutationApi ? [previewTool(env.userStorage)] : []),
@@ -347,51 +348,10 @@ export function dashboardToOpen(toolName: string, resultText: string, currentPat
 
 export const ALERT_DRAFT_TOOL = 'draft_alert_rule';
 
-function pairs(v: unknown): Array<{ key: string; value: string }> {
-  return v && typeof v === 'object' && !Array.isArray(v)
-    ? Object.entries(v as Record<string, unknown>)
-        .filter(([, value]) => value !== undefined && value !== null && value !== '')
-        .map(([key, value]) => ({ key, value: String(value) }))
-    : [];
-}
-
 /** The new-alert-rule form URL with the rule filled in (Grafana's `defaults` parameter; nothing is saved). */
 export function alertDraftUrl(args: Record<string, unknown>): string {
-  const contactPoint = typeof args.contact_point === 'string' && args.contact_point ? args.contact_point : undefined;
-  const values: Record<string, unknown> = {
-    name: args.title,
-    type: 'grafana-alerting',
-    queries: args.data,
-    condition: args.condition,
-    folder:
-      typeof args.folder_uid === 'string' && args.folder_uid
-        ? { uid: args.folder_uid, title: String(args.folder_title ?? '') }
-        : undefined,
-    group: args.group,
-    evaluateEvery: args.evaluate_every,
-    evaluateFor: args.pending_period,
-    labels: pairs(args.labels),
-    annotations: pairs(args.annotations),
-    noDataState: args.no_data_state,
-    execErrState: args.exec_err_state,
-    manualRouting: Boolean(contactPoint),
-    contactPoints: contactPoint
-      ? {
-          grafana: {
-            selectedContactPoint: contactPoint,
-            overrideGrouping: false,
-            groupBy: [],
-            overrideTimings: false,
-            groupWaitValue: '',
-            groupIntervalValue: '',
-            repeatIntervalValue: '',
-            muteTimeIntervals: [],
-          },
-        }
-      : undefined,
-  };
-  const clean = Object.fromEntries(Object.entries(values).filter(([, v]) => v !== undefined && v !== ''));
-  return `/alerting/new/alerting?defaults=${encodeURIComponent(JSON.stringify(clean))}`;
+  const values = { type: 'grafana-alerting', ...ruleFormChanges(args) };
+  return `/alerting/new/alerting?defaults=${encodeURIComponent(JSON.stringify(values))}`;
 }
 
 function alertDraftTool(): ClientTool {
@@ -657,4 +617,169 @@ export function applyPatch<T>(doc: T, ops: PatchOp[]): T {
     }
   }
   return out;
+}
+
+export const ALERT_EDIT_TOOL = 'edit_alert_rule';
+
+/** react-hook-form methods of the alert rule form on the page (found through its React fiber). */
+interface RuleFormMethods {
+  getValues: (name?: string) => any;
+  setValue: (name: string, value: unknown, opts?: Record<string, boolean>) => void;
+  trigger?: (name?: string) => Promise<boolean>;
+}
+
+function findRuleForm(): RuleFormMethods | null {
+  for (const form of Array.from(document.querySelectorAll('form'))) {
+    const key = Object.keys(form).find((k) => k.startsWith('__reactFiber$'));
+    let fiber = key ? (form as any)[key] : null;
+    for (let depth = 0; fiber && depth < 60; depth++, fiber = fiber.return) {
+      for (const v of [fiber.memoizedProps?.value, fiber.memoizedProps]) {
+        if (v && typeof v.setValue === 'function' && typeof v.getValues === 'function' && v.control) {
+          const values = v.getValues();
+          if (values && 'queries' in values && 'name' in values) {
+            return v as RuleFormMethods;
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/** Form field values for the friendly change arguments (shared with draft_alert_rule). */
+export function ruleFormChanges(args: Record<string, unknown>, current?: Record<string, any>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const set = (k: string, v: unknown) => {
+    if (v !== undefined && v !== null && v !== '') {
+      out[k] = v;
+    }
+  };
+  set('name', args.title);
+  set('queries', Array.isArray(args.data) && args.data.length ? args.data : undefined);
+  set('condition', args.condition);
+  if (typeof args.folder_uid === 'string' && args.folder_uid) {
+    out.folder = { uid: args.folder_uid, title: String(args.folder_title ?? '') };
+  }
+  set('group', args.group);
+  set('evaluateEvery', args.evaluate_every);
+  set('evaluateFor', args.pending_period);
+  set('noDataState', args.no_data_state);
+  set('execErrState', args.exec_err_state);
+  if (typeof args.paused === 'boolean') {
+    out.isPaused = args.paused;
+  }
+  // Labels/annotations: merge into the current ones; null removes a key.
+  for (const [arg, field] of [
+    ['labels', 'labels'],
+    ['annotations', 'annotations'],
+  ] as const) {
+    const changes = args[arg];
+    if (changes && typeof changes === 'object' && !Array.isArray(changes)) {
+      const merged = new Map<string, string>(
+        (Array.isArray(current?.[field]) ? current![field] : [])
+          .filter((p: { key?: string }) => p?.key)
+          .map((p: { key: string; value: string }) => [p.key, p.value])
+      );
+      for (const [k, v] of Object.entries(changes as Record<string, unknown>)) {
+        if (v === null) {
+          merged.delete(k);
+        } else {
+          merged.set(k, String(v));
+        }
+      }
+      out[field] = Array.from(merged, ([key, value]) => ({ key, value }));
+    }
+  }
+  if (typeof args.contact_point === 'string' && args.contact_point) {
+    out.manualRouting = true;
+    out.contactPoints = {
+      grafana: {
+        selectedContactPoint: args.contact_point,
+        overrideGrouping: false,
+        groupBy: [],
+        overrideTimings: false,
+        groupWaitValue: '',
+        groupIntervalValue: '',
+        repeatIntervalValue: '',
+        muteTimeIntervals: [],
+      },
+    };
+  }
+  return out;
+}
+
+function alertEditTool(): ClientTool {
+  return {
+    definition: {
+      type: 'function',
+      function: {
+        name: ALERT_EDIT_TOOL,
+        description:
+          "Change an existing Grafana-managed alert rule WITHOUT saving: opens the rule's edit form with your changes filled in; the user reviews them and clicks Save. Pass only what changes. Labels and annotations are merged into the existing ones (null removes a key); `data` replaces all queries/expressions (same format as alerting_rules_read returns), e.g. to change a threshold send the full data with the new threshold. Read the rule first with alerting_rules_read.",
+        parameters: {
+          type: 'object',
+          properties: {
+            uid: { type: 'string', description: 'Alert rule UID.' },
+            title: { type: 'string' },
+            data: {
+              type: 'array',
+              items: { type: 'object' },
+              description: 'All queries and expressions (replaces them).',
+            },
+            condition: { type: 'string' },
+            folder_uid: { type: 'string' },
+            folder_title: { type: 'string' },
+            group: { type: 'string' },
+            evaluate_every: { type: 'string' },
+            pending_period: { type: 'string' },
+            labels: { type: 'object', description: 'Label changes, merged (null removes).' },
+            annotations: {
+              type: 'object',
+              description: 'Annotation changes, e.g. {summary, description}, merged (null removes).',
+            },
+            no_data_state: { type: 'string', enum: ['NoData', 'Alerting', 'OK', 'KeepLast'] },
+            exec_err_state: { type: 'string', enum: ['Error', 'Alerting', 'OK', 'KeepLast'] },
+            contact_point: { type: 'string' },
+            paused: { type: 'boolean' },
+          },
+          required: ['uid'],
+        },
+      },
+    },
+    run: async (args, signal) => {
+      if (typeof args.uid !== 'string' || !args.uid) {
+        return fail('uid is required.');
+      }
+      goTo(`/alerting/${encodeURIComponent(args.uid)}/edit`);
+      let form: RuleFormMethods | null = null;
+      const end = Date.now() + 15000;
+      while (!form && Date.now() < end) {
+        await new Promise<void>((resolve, reject) => {
+          const t = setTimeout(resolve, 250);
+          signal.addEventListener('abort', () => {
+            clearTimeout(t);
+            reject(new DOMException('Aborted', 'AbortError'));
+          });
+        });
+        form = findRuleForm();
+      }
+      if (!form) {
+        return fail(
+          "The alert rule's edit form is open, but its fields couldn't be filled in automatically. Tell the user exactly which fields to change."
+        );
+      }
+      const changes = ruleFormChanges(args, form.getValues());
+      const fields = Object.keys(changes);
+      if (fields.length === 0) {
+        return ok('The edit form is open; no changes were given.');
+      }
+      for (const [field, value] of Object.entries(changes)) {
+        form.setValue(field, value, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
+      }
+      await form.trigger?.();
+      return ok(
+        `Opened the edit form of alert rule ${args.uid} with these fields changed: ${fields.join(', ')}. Nothing is saved: the user reviews the changes and clicks Save.`
+      );
+    },
+  };
 }
