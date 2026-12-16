@@ -97,6 +97,11 @@ You have no tools that save. For each kind of thing there are open_, create_ and
       'You can see the screen with look_at_dashboard. After you create or change a dashboard or panel, look at it; fix problems such as "No data", wrong units or unreadable legends before you finish. Use it when the user asks about what is on screen or how something looks.'
     );
   }
+  if (ctx.userRole === 'Viewer' || ctx.userRole === 'None') {
+    parts.push(
+      `The user's role is ${ctx.userRole}: most changes (dashboards, alerting) will be refused unless a folder or dashboard grants them more. If a change is refused, explain that once instead of trying other ways.`
+    );
+  }
   if (ctx.canEditOpenDashboard) {
     parts.push('A dashboard is open; read it with get_current and change it with edit_dashboard.');
   }

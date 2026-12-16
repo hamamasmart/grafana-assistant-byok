@@ -759,7 +759,12 @@ async function applyDashboard(
     return fail(`APPLY_SPEC failed: ${e instanceof Error ? e.message : String(e)}`);
   }
   if (!applied.success) {
-    return fail(`The dashboard was not applied: ${applied.error ?? 'unknown error'}. Fix the JSON and try again.`);
+    const error = applied.error ?? 'unknown error';
+    return fail(
+      /permission|not allowed|forbidden|snapshot/i.test(error)
+        ? `The dashboard was not applied: ${error}. The user can't change this dashboard; don't retry.`
+        : `The dashboard was not applied: ${error}. Fix the JSON and try again.`
+    );
   }
   const lines = [
     `Applied "${spec.title}" (${Object.keys(spec.elements).length} panels, time ${spec.timeSettings.from} to ${spec.timeSettings.to}). ${UNSAVED}`,

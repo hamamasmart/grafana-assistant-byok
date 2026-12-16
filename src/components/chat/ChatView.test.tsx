@@ -119,7 +119,7 @@ describe('ChatView', () => {
     expect(req.model).toBe('m1');
     expect(req.effort).toBe('low');
     expect(req.messages[0].role).toBe('system');
-    expect(req.messages[0].content).toContain("Always reply in the language of the user's latest message");
+    expect(req.messages[0].content).toContain("Always write in the language of the user's latest message");
     // Tools for data sources this Grafana doesn't have are left out.
     const toolNames = req.tools.map((t: { function: { name: string } }) => t.function.name);
     expect(toolNames).toContain('query_sql');
