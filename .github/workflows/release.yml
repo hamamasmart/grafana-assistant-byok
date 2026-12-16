@@ -1,0 +1,49 @@
+# Push a tag vX.Y.Z (matching package.json's version) to publish a release
+# with the plugin zip for GF_PLUGINS_PREINSTALL_SYNC.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Tag matches package.json
+        run: test "${GITHUB_REF_NAME}" = "v$(node -p "require('./package.json').version")"
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run test:ci
+      - run: go vet ./pkg/... && go test ./pkg/... -count=1
+      - name: Build
+        run: scripts/build-release.sh release
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/grafana-assistant-app-${version}.zip"
+          {
+            echo "Install (Grafana 12+):"
+            echo
+            echo '```'
+            echo "GF_PLUGINS_PREINSTALL_SYNC=grafana-assistant-app@${version}@${url}"
+            echo "GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=grafana-assistant-app"
+            echo '```'
+            echo
+            echo "See the README for the other settings and the Grafana LLM app it uses for tools. Unofficial; not affiliated with Grafana Labs."
+          } > notes.md
+          gh release create "${GITHUB_REF_NAME}" release/* --title "${GITHUB_REF_NAME}" --notes-file notes.md --verify-tag
