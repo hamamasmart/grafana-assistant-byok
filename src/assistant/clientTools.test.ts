@@ -4,6 +4,7 @@ import {
   applyPatch,
   buildClientTools,
   dashboardToOpen,
+  durationMs,
   ruleFormChanges,
   safeGrafanaPath,
 } from './clientTools';
@@ -219,5 +220,12 @@ describe('client tools', () => {
     );
     expect(url).toContain('"name":"n"');
     expect(url).toContain('"labels":[{"key":"a","value":"1"}]');
+  });
+
+  it('parses silence durations', () => {
+    expect(durationMs('2h')).toBe(7200000);
+    expect(durationMs('1h30m')).toBe(5400000);
+    expect(durationMs('1d')).toBe(86400000);
+    expect(durationMs('soon')).toBeUndefined();
   });
 });

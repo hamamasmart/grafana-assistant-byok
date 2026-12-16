@@ -310,6 +310,8 @@ export function buildClientTools(env: ClientToolEnv): ClientTool[] {
     ...(env.mutationApi ? mutationTools(env.mutationApi, env.datasourceTypeOf) : []),
     alertDraftTool(),
     alertEditTool(),
+    contactPointFormTool(),
+    silenceFormTool(),
     ...(env.functions ? functionTools(env.functions) : []),
     // Previews only when live editing isn't available (the preview page has no Save button).
     ...(env.userStorage && !env.mutationApi ? [previewTool(env.userStorage)] : []),
@@ -628,15 +630,16 @@ interface RuleFormMethods {
   trigger?: (name?: string) => Promise<boolean>;
 }
 
-function findRuleForm(): RuleFormMethods | null {
+/** The react-hook-form methods of a form on the page whose values match `is`. */
+function findForm(is: (values: Record<string, any>) => boolean): RuleFormMethods | null {
   for (const form of Array.from(document.querySelectorAll('form'))) {
     const key = Object.keys(form).find((k) => k.startsWith('__reactFiber$'));
     let fiber = key ? (form as any)[key] : null;
-    for (let depth = 0; fiber && depth < 60; depth++, fiber = fiber.return) {
+    for (let depth = 0; fiber && depth < 200; depth++, fiber = fiber.return) {
       for (const v of [fiber.memoizedProps?.value, fiber.memoizedProps]) {
         if (v && typeof v.setValue === 'function' && typeof v.getValues === 'function' && v.control) {
           const values = v.getValues();
-          if (values && 'queries' in values && 'name' in values) {
+          if (values && typeof values === 'object' && is(values)) {
             return v as RuleFormMethods;
           }
         }
@@ -645,6 +648,39 @@ function findRuleForm(): RuleFormMethods | null {
   }
   return null;
 }
+
+/** Waits (up to 15 s) for a form to be on the page. */
+async function waitForForm(
+  is: (values: Record<string, any>) => boolean,
+  signal: AbortSignal
+): Promise<RuleFormMethods | null> {
+  const end = Date.now() + 15000;
+  while (Date.now() < end) {
+    const form = findForm(is);
+    if (form) {
+      return form;
+    }
+    await new Promise<void>((resolve, reject) => {
+      const t = setTimeout(resolve, 250);
+      signal.addEventListener('abort', () => {
+        clearTimeout(t);
+        reject(new DOMException('Aborted', 'AbortError'));
+      });
+    });
+  }
+  return null;
+}
+
+/** Sets form fields as if the user typed them (marked dirty, validated). */
+async function fill(form: RuleFormMethods, changes: Record<string, unknown>) {
+  for (const [field, value] of Object.entries(changes)) {
+    form.setValue(field, value, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
+  }
+  await form.trigger?.();
+}
+
+const FORM_FAILED =
+  "The form is open, but its fields couldn't be filled in automatically. Tell the user exactly which fields to change.";
 
 /** Form field values for the friendly change arguments (shared with draft_alert_rule). */
 export function ruleFormChanges(args: Record<string, unknown>, current?: Record<string, any>): Record<string, unknown> {
@@ -751,35 +787,165 @@ function alertEditTool(): ClientTool {
         return fail('uid is required.');
       }
       goTo(`/alerting/${encodeURIComponent(args.uid)}/edit`);
-      let form: RuleFormMethods | null = null;
-      const end = Date.now() + 15000;
-      while (!form && Date.now() < end) {
-        await new Promise<void>((resolve, reject) => {
-          const t = setTimeout(resolve, 250);
-          signal.addEventListener('abort', () => {
-            clearTimeout(t);
-            reject(new DOMException('Aborted', 'AbortError'));
-          });
-        });
-        form = findRuleForm();
-      }
+      const form = await waitForForm((v) => 'queries' in v && 'name' in v, signal);
       if (!form) {
-        return fail(
-          "The alert rule's edit form is open, but its fields couldn't be filled in automatically. Tell the user exactly which fields to change."
-        );
+        return fail(FORM_FAILED);
       }
       const changes = ruleFormChanges(args, form.getValues());
       const fields = Object.keys(changes);
       if (fields.length === 0) {
         return ok('The edit form is open; no changes were given.');
       }
-      for (const [field, value] of Object.entries(changes)) {
-        form.setValue(field, value, { shouldDirty: true, shouldTouch: true, shouldValidate: true });
-      }
-      await form.trigger?.();
+      await fill(form, changes);
       return ok(
         `Opened the edit form of alert rule ${args.uid} with these fields changed: ${fields.join(', ')}. Nothing is saved: the user reviews the changes and clicks Save.`
       );
     },
   };
+}
+
+/** Grafana-managed contact points (receivers): title -> resource name (the edit URL's id). */
+async function receiverIdByTitle(title: string): Promise<string | undefined> {
+  try {
+    const res = await fetch('/apis/notifications.alerting.grafana.app/v1beta1/namespaces/default/receivers', {
+      credentials: 'same-origin',
+    });
+    const body = (await res.json()) as { items?: Array<{ metadata?: { name?: string }; spec?: { title?: string } }> };
+    return body.items?.find((r) => r.spec?.title === title)?.metadata?.name;
+  } catch {
+    return undefined;
+  }
+}
+
+function contactPointFormTool(): ClientTool {
+  return {
+    definition: {
+      type: 'function',
+      function: {
+        name: 'contact_point_form',
+        description:
+          'Create or change a contact point WITHOUT saving: opens Grafana\'s contact point form filled in; the user reviews and clicks Save. Pass existing_name to edit that contact point (omit it for a new one). integrations replaces the list of integrations: [{type: "email"|"telegram"|"webhook"|"slack"|…, settings: {...}, secure_settings: {...secrets such as bottoken, url for slack}, disable_resolve_message}]. Read contact points first with alerting_manage_routing.',
+        parameters: {
+          type: 'object',
+          properties: {
+            existing_name: { type: 'string', description: 'Name of the contact point to edit; omit to create one.' },
+            name: { type: 'string', description: 'Name (new name when editing).' },
+            integrations: { type: 'array', items: { type: 'object' } },
+          },
+        },
+      },
+    },
+    run: async (args, signal) => {
+      let path = '/alerting/notifications/receivers/new?alertmanager=grafana';
+      if (typeof args.existing_name === 'string' && args.existing_name) {
+        const id = await receiverIdByTitle(args.existing_name);
+        if (!id) {
+          return fail(`No contact point named "${args.existing_name}". Check the names with alerting_manage_routing.`);
+        }
+        path = `/alerting/notifications/receivers/${encodeURIComponent(id)}/edit?alertmanager=grafana`;
+      }
+      goTo(path);
+      const form = await waitForForm((v) => 'items' in v && 'name' in v, signal);
+      if (!form) {
+        return fail(FORM_FAILED);
+      }
+      const changes: Record<string, unknown> = {};
+      if (typeof args.name === 'string' && args.name) {
+        changes.name = args.name;
+      }
+      if (Array.isArray(args.integrations)) {
+        changes.items = (args.integrations as Array<Record<string, any>>).map((it, i) => ({
+          __id: `assistant-${Date.now()}-${i}`,
+          type: it.type ?? 'email',
+          settings: it.settings ?? {},
+          secureSettings: it.secure_settings ?? it.secureSettings ?? {},
+          secureFields: {},
+          disableResolveMessage: Boolean(it.disable_resolve_message ?? it.disableResolveMessage),
+        }));
+      }
+      await fill(form, changes);
+      return ok(
+        `Opened the ${args.existing_name ? `contact point "${args.existing_name}"` : 'new contact point form'} with ${Object.keys(changes).join(', ') || 'no'} changes filled in. Nothing is saved: the user reviews it (they can use Test) and clicks Save.`
+      );
+    },
+  };
+}
+
+function silenceFormTool(): ClientTool {
+  return {
+    definition: {
+      type: 'function',
+      function: {
+        name: 'silence_form',
+        description:
+          'Create or change an alert silence WITHOUT saving: opens Grafana\'s silence form filled in; the user reviews and clicks Save. Pass silence_id to edit an existing silence (from alerting_silences_read). matchers replaces the matchers: [{name, value, operator: "="|"!="|"=~"|"!~"}], e.g. {name: "alertname", value: "pH too low"}. duration like "2h" or "1d" starts now.',
+        parameters: {
+          type: 'object',
+          properties: {
+            silence_id: { type: 'string' },
+            matchers: { type: 'array', items: { type: 'object' } },
+            comment: { type: 'string' },
+            duration: { type: 'string', description: 'e.g. "2h", "1d"; starts now.' },
+            starts_at: { type: 'string', description: 'RFC3339 (instead of duration).' },
+            ends_at: { type: 'string', description: 'RFC3339 (instead of duration).' },
+          },
+        },
+      },
+    },
+    run: async (args, signal) => {
+      const id = typeof args.silence_id === 'string' && args.silence_id ? args.silence_id : '';
+      goTo(
+        id
+          ? `/alerting/silence/${encodeURIComponent(id)}/edit?alertmanager=grafana`
+          : '/alerting/silence/new?alertmanager=grafana'
+      );
+      const form = await waitForForm((v) => 'matchers' in v && 'comment' in v, signal);
+      if (!form) {
+        return fail(FORM_FAILED);
+      }
+      const changes: Record<string, unknown> = {};
+      if (Array.isArray(args.matchers)) {
+        changes.matchers = (args.matchers as Array<Record<string, any>>).map((m) => ({
+          name: String(m.name ?? ''),
+          value: String(m.value ?? ''),
+          operator: m.operator ?? (m.isRegex ? '=~' : '='),
+        }));
+      }
+      if (typeof args.comment === 'string') {
+        changes.comment = args.comment;
+      }
+      const ms = typeof args.duration === 'string' ? durationMs(args.duration) : undefined;
+      if (ms) {
+        const start = new Date();
+        changes.startsAt = start.toISOString();
+        changes.endsAt = new Date(start.getTime() + ms).toISOString();
+        changes.duration = args.duration;
+      } else {
+        if (typeof args.starts_at === 'string') {
+          changes.startsAt = args.starts_at;
+        }
+        if (typeof args.ends_at === 'string') {
+          changes.endsAt = args.ends_at;
+        }
+      }
+      await fill(form, changes);
+      return ok(
+        `Opened the ${id ? `silence ${id}` : 'new silence form'} with ${Object.keys(changes).join(', ') || 'no'} changes filled in. Nothing is saved: the user checks the affected alerts preview and clicks Save.`
+      );
+    },
+  };
+}
+
+/** "90m", "2h", "1d", "1w", "1h30m" -> milliseconds. */
+export function durationMs(text: string): number | undefined {
+  const units: Record<string, number> = { s: 1e3, m: 6e4, h: 36e5, d: 864e5, w: 6048e5 };
+  let total = 0;
+  const re = /(\d+(?:\.\d+)?)\s*([smhdw])/g;
+  let m: RegExpExecArray | null;
+  let matched = '';
+  while ((m = re.exec(text.trim()))) {
+    total += parseFloat(m[1]) * units[m[2]];
+    matched += m[0];
+  }
+  return total > 0 && matched.replace(/\s/g, '') === text.trim().replace(/\s/g, '') ? total : undefined;
 }

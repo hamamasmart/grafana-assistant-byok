@@ -150,8 +150,23 @@ export function effectiveContextSize(model: ModelOption | undefined, chosen: num
   return Math.min(chosen ?? model?.defaultContext ?? Math.min(length, 131072), length);
 }
 
-/** Grafana tools the model never gets: saving dashboards is left to the user. */
-const NEVER_OFFERED = new Set(['update_dashboard']);
+/**
+ * The assistant never saves anything itself: Grafana tools that write (save
+ * dashboards, alert rules, contact points, silences, folders, annotations,
+ * data sources, snapshots) are not offered. Changes are made in Grafana's own
+ * editors and forms, unsaved, and the user saves them.
+ */
+const WRITE_TOOLS_ALLOWED = new Set(['query_sql', 'generate_deeplink']);
+export function isReadOnlyTool(t: { name: string; annotations?: { readOnlyHint?: boolean } }): boolean {
+  if (WRITE_TOOLS_ALLOWED.has(t.name)) {
+    return true;
+  }
+  const hint = t.annotations?.readOnlyHint;
+  if (hint !== undefined) {
+    return hint;
+  }
+  return /^(get|list|search|query|find|describe|check|analyze|validate|fetch|read)_|_read$/.test(t.name);
+}
 
 const RULES_KEY = 'rules';
 const PREFS_KEY = 'preferences';
@@ -385,8 +400,7 @@ export function useAssistant(opts: { trackPage: boolean }) {
         capture: modelInfo?.vision ? capturePage : undefined,
       });
       const rawMcpTools = client ? (await client.listTools()).tools : [];
-      // The assistant never saves dashboards: changes stay unsaved in the UI and the user saves them.
-      const allMcpTools = mcp.convertToolsToOpenAI(rawMcpTools.filter((t) => !NEVER_OFFERED.has(t.name)));
+      const allMcpTools = mcp.convertToolsToOpenAI(rawMcpTools.filter((t) => isReadOnlyTool(t)));
       const mcpTools = filterToolsByAvailability(
         allMcpTools,
         await datasourceTypes(),
