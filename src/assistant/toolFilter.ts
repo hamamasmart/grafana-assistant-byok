@@ -13,7 +13,9 @@ const NEEDS: Array<{ match: RegExp; types: string[] }> = [
 ];
 
 /** App plugins some tools depend on (IRM: on-call, alert groups, incidents). */
-const NEEDS_APP: Array<{ match: RegExp; app: string }> = [{ match: /oncall|alert_group|incident/, app: 'grafana-irm-app' }];
+export const NEEDS_APP: Array<{ match: RegExp; app: string }> = [
+  { match: /oncall|alert_group|incident/, app: 'grafana-irm-app' },
+];
 
 export function filterToolsByAvailability<T extends { function: { name: string } }>(
   tools: T[],

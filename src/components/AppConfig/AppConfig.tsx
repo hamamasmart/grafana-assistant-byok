@@ -5,13 +5,13 @@ import { getBackendSrv } from '@grafana/runtime';
 import {
   Alert,
   Button,
+  Combobox,
   Field,
   FieldSet,
   IconButton,
   Input,
   InlineSwitch,
   SecretInput,
-  Select,
   Stack,
   Text,
   useStyles2,
@@ -385,15 +385,15 @@ export default function AppConfig({ plugin }: AppConfigProps) {
         </div>
         <Stack gap={2}>
           <Field label="Default model">
-            <Select
+            <Combobox
               width={36}
               options={models.filter((m) => m.id).map((m) => ({ label: m.label || m.id, value: m.id }))}
               value={defaultModel}
-              onChange={(v) => setDefaultModel(v.value!)}
+              onChange={(v) => setDefaultModel(v.value)}
             />
           </Field>
           <Field label="Default reasoning effort">
-            <Select width={20} options={EFFORTS} value={defaultEffort} onChange={(v) => setDefaultEffort(v.value!)} />
+            <Combobox width={20} options={EFFORTS} value={defaultEffort} onChange={(v) => setDefaultEffort(v.value)} />
           </Field>
         </Stack>
       </FieldSet>

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePageComponents, usePageContext, useQuestions } from '@grafana/assistant';
 import { useRestrictedGrafanaApis } from '@grafana/data';
 import { mcp } from '@grafana/llm';
-import { config, getBackendSrv, locationService, usePluginUserStorage } from '@grafana/runtime';
+import { config, getBackendSrv, isAppPluginInstalled, locationService, usePluginUserStorage } from '@grafana/runtime';
 import type { AgentDeps } from '../../assistant/agent';
 import { AssistantConfig, ModelOption, fetchConfig, streamCompletion } from '../../assistant/backendClient';
 import {
@@ -37,7 +37,7 @@ import {
 import { PageContext, contextForPrompt, contextFromLocation } from '../../assistant/context';
 import { systemPrompt } from '../../assistant/prompt';
 import { McpContent, mcpResult } from '../../assistant/mcpResult';
-import { filterToolsByAvailability } from '../../assistant/toolFilter';
+import { NEEDS_APP, filterToolsByAvailability } from '../../assistant/toolFilter';
 import { PLUGIN_BASE_URL } from '../../constants';
 import { ChatContextItem, formatItem } from '../../sdk/contextItems';
 import { useAssistantExtensions } from '../../sdk/extensions';
@@ -80,6 +80,18 @@ async function datasourceTypes(): Promise<Set<string>> {
   return new Set((await datasources()).map((d) => d.type));
 }
 
+let appsPromise: Promise<Set<string>> | null = null;
+/** The app plugins some Grafana tools need, of those that are installed. */
+function installedApps(): Promise<Set<string>> {
+  if (!appsPromise) {
+    const ids = Array.from(new Set(NEEDS_APP.map((n) => n.app)));
+    appsPromise = Promise.all(ids.map((id) => isAppPluginInstalled(id).catch(() => false))).then(
+      (installed) => new Set(ids.filter((_, i) => installed[i]))
+    );
+  }
+  return appsPromise;
+}
+
 let configPromise: Promise<AssistantConfig> | null = null;
 function loadConfig(): Promise<AssistantConfig> {
   if (!configPromise) {
@@ -97,6 +109,7 @@ const titleCache = new Map<string, Promise<{ title?: string; panels: Map<string,
 export function resetAssistantCaches() {
   configPromise = null;
   datasourcesPromise = null;
+  appsPromise = null;
   titleCache.clear();
 }
 
@@ -421,11 +434,7 @@ export function useAssistant(opts: { trackPage: boolean }) {
           (t) => isReadOnlyTool(t) && (t.name !== 'get_panel_image' || canRenderPanels(Boolean(modelInfo?.vision)))
         )
       );
-      const mcpTools = filterToolsByAvailability(
-        allMcpTools,
-        await datasourceTypes(),
-        new Set(Object.keys(config.apps ?? {}))
-      );
+      const mcpTools = filterToolsByAvailability(allMcpTools, await datasourceTypes(), await installedApps());
       const clientNames = new Set(clientTools.map((t) => t.definition.function.name));
       const tools = [
         ...clientTools.map((t) => t.definition),
