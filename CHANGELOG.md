@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.4.1
+
+Fixes and polish from hands-on QA (Grafana 13.4, Prometheus and TestData, a DeepSeek model through OpenRouter).
+
+- **Configuration page:**
+  - A **Test connection** button checks the provider URL, the key and each model, and shows the provider's own error message.
+  - Model ID fields suggest the provider's models. Picking one fills the label, image support, reasoning and context size.
+  - An ID the provider doesn't list gets a warning.
+- **Alert rule drafts no longer crash Grafana's form.** Queries are normalized: ref IDs, expression data source, and numeric time ranges, so `"1h"` becomes 3600. If the form still fails to open, the tool reports it instead of claiming success.
+- **Stopping an answer keeps it.** The partial answer and the tools that ran stay in the conversation, so a follow-up knows what happened.
+- **Conversations survive a reload.** The conversation on screen continues if it was used in the last 6 hours.
+- **Chat layout:**
+  - Finished work shows as one compact line ("5 steps · thought for 3s") that expands.
+  - Wide tables wrap instead of scrolling sideways.
+  - The composer's pickers fit a narrow side panel, with the full value in a tooltip.
+  - The full-page chat is titled instead of "Home".
+- **Better results:**
+  - New stat and gauge panels get neutral thresholds instead of Grafana's default "red above 80".
+  - The prompt asks for units and fitting thresholds.
+  - Notes between tool calls are in the user's language.
+  - Viewers get one refused edit and an explanation, not repeated attempts.
+- **Panel images:** `get_panel_image` is offered only when the image renderer is installed and the model accepts images. MCP image results reach the model as images.
+- **Small fixes:**
+  - "Saved" confirmation for rules.
+  - The settings link opens the Configuration tab.
+  - Tool activity labels for Prometheus, Loki, Tempo and more.
+  - Tokens/s only when measurable.
+  - The default context size (128k) is one of the sizes users can pick.
+  - Deprecated Grafana APIs (`Select`, `config.apps`) replaced.
+
 ## 1.4.0
 
 - **Symmetric tools:**
