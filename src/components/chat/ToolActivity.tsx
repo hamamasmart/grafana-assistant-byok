@@ -46,6 +46,34 @@ const LABELS: Record<string, string> = {
   create_annotation: 'Added annotation',
   generate_deeplink: 'Created link',
   search_docs: 'Searched Grafana docs',
+  query_prometheus: 'Queried Prometheus',
+  query_prometheus_histogram: 'Queried a Prometheus histogram',
+  list_prometheus_metric_names: 'Listed metrics',
+  list_prometheus_metric_metadata: 'Read metric metadata',
+  list_prometheus_label_names: 'Listed labels',
+  list_prometheus_label_values: 'Listed label values',
+  query_loki_logs: 'Queried Loki logs',
+  query_loki_stats: 'Read Loki stats',
+  query_loki_patterns: 'Read log patterns',
+  list_loki_label_names: 'Listed log labels',
+  list_loki_label_values: 'Listed log label values',
+  analyze_loki_labels: 'Analyzed log labels',
+  search_tempo_traces: 'Searched traces',
+  get_tempo_trace: 'Read trace',
+  query_tempo_metrics: 'Queried trace metrics',
+  query_elasticsearch: 'Queried Elasticsearch',
+  query_cloudwatch: 'Queried CloudWatch',
+  query_cloudwatch_logs: 'Queried CloudWatch logs',
+  query_pyroscope: 'Queried profiles',
+  check_datasources_health: 'Checked data source health',
+  list_dashboard_versions: 'Listed dashboard versions',
+  get_panel_image: 'Rendered panel',
+  get_query_examples: 'Read query examples',
+  alerting_silences_read: 'Read silences',
+  alerting_manage_routing: 'Read notification routing',
+  list_teams: 'Listed teams',
+  list_users_by_org: 'Listed users',
+  user_info: 'Read user info',
   get_doc: 'Read Grafana docs',
 };
 
@@ -57,7 +85,20 @@ function humanize(name: string) {
 /** A short hint of what the call was about (query, table, search term). */
 function detail(step: ToolStep): string {
   const args = parseArguments(step.args);
-  const v = args.query ?? args.table ?? args.title ?? args.uid ?? args.name ?? args.panel;
+  const v =
+    args.expr ??
+    args.logql ??
+    args.queryString ??
+    args.query ??
+    args.table ??
+    args.title ??
+    args.metric ??
+    args.labelName ??
+    args.jsonPath ??
+    args.uid ??
+    args.datasourceUid ??
+    args.name ??
+    args.panel;
   if (typeof v !== 'string' || !v) {
     return '';
   }

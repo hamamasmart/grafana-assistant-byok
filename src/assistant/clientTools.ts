@@ -634,26 +634,59 @@ function onDashboardPath(uid?: string): boolean {
   return uid ? p.startsWith(`/d/${uid}`) : /^\/d\/|^\/dashboard\/new/.test(p);
 }
 
+const THRESHOLD_PANELS = new Set(['stat', 'gauge', 'bargauge']);
+
+/**
+ * Grafana colors a new stat or gauge panel without thresholds red above 80,
+ * whatever the unit, so a healthy value looks like an alarm. New panels the
+ * model added without thresholds get one neutral step instead.
+ */
+export function neutralThresholds(dash: Args, existingIds: Set<number>) {
+  const visit = (panels: unknown) => {
+    if (!Array.isArray(panels)) {
+      return;
+    }
+    for (const p of panels as Args[]) {
+      if (!p || typeof p !== 'object') {
+        continue;
+      }
+      visit(p.panels);
+      if (!THRESHOLD_PANELS.has(p.type) || existingIds.has(Number(p.id))) {
+        continue;
+      }
+      const defaults = ((p.fieldConfig ??= {}).defaults ??= {});
+      if (!defaults.thresholds) {
+        defaults.thresholds = { mode: 'absolute', steps: [{ color: 'green', value: null }] };
+      }
+    }
+  };
+  visit(dash.panels);
+}
+
 async function applyDashboard(
   api: DashboardMutationAPI,
   typeOf: DatasourceTypeOf,
   dash: Args,
   isNew: boolean
 ): Promise<ToolResult> {
-  const { spec, warnings } = classicToV2(JSON.parse(JSON.stringify(dash)), typeOf);
+  dash = JSON.parse(JSON.stringify(dash));
+  let cur: Args | undefined;
   if (!isNew) {
-    // Keep what the classic JSON doesn't carry back (variables, annotations).
     try {
-      const cur = (await run(api, 'GET_SPEC')).data?.spec;
-      if (cur && !dash.templating) {
-        spec.variables = cur.variables ?? [];
-      }
-      if (cur?.annotations?.length) {
-        spec.annotations = cur.annotations;
-      }
+      cur = (await run(api, 'GET_SPEC')).data?.spec;
     } catch {
       // keep the converted defaults
     }
+  }
+  const existing = new Set(Object.values(cur?.elements ?? {}).map((e: any) => Number(e?.spec?.id)));
+  neutralThresholds(dash, existing);
+  const { spec, warnings } = classicToV2(dash, typeOf);
+  // Keep what the classic JSON doesn't carry back (variables, annotations).
+  if (cur && !dash.templating) {
+    spec.variables = cur.variables ?? [];
+  }
+  if (cur?.annotations?.length) {
+    spec.annotations = cur.annotations;
   }
   let applied: { success?: boolean; error?: string };
   try {

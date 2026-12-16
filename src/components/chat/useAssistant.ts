@@ -36,6 +36,7 @@ import {
 } from '../../assistant/clientTools';
 import { PageContext, contextForPrompt, contextFromLocation } from '../../assistant/context';
 import { systemPrompt } from '../../assistant/prompt';
+import { McpContent, mcpResult } from '../../assistant/mcpResult';
 import { filterToolsByAvailability } from '../../assistant/toolFilter';
 import { PLUGIN_BASE_URL } from '../../constants';
 import { ChatContextItem, formatItem } from '../../sdk/contextItems';
@@ -173,6 +174,14 @@ export function isReadOnlyTool(t: { name: string; annotations?: { readOnlyHint?:
     return hint;
   }
   return /^(get|list|search|query|find|describe|check|analyze|validate|fetch|read)_|_read$/.test(t.name);
+}
+
+/**
+ * Grafana's `get_panel_image` needs the image renderer, and its result is an
+ * image: offer it only when Grafana can render and the model can see.
+ */
+export function canRenderPanels(vision: boolean): boolean {
+  return vision && Boolean(config.rendererAvailable);
 }
 
 const RULES_KEY = 'rules';
@@ -407,7 +416,11 @@ export function useAssistant(opts: { trackPage: boolean }) {
         capture: modelInfo?.vision ? capturePage : undefined,
       });
       const rawMcpTools = client ? (await client.listTools()).tools : [];
-      const allMcpTools = mcp.convertToolsToOpenAI(rawMcpTools.filter((t) => isReadOnlyTool(t)));
+      const allMcpTools = mcp.convertToolsToOpenAI(
+        rawMcpTools.filter(
+          (t) => isReadOnlyTool(t) && (t.name !== 'get_panel_image' || canRenderPanels(Boolean(modelInfo?.vision)))
+        )
+      );
       const mcpTools = filterToolsByAvailability(
         allMcpTools,
         await datasourceTypes(),
@@ -576,13 +589,10 @@ export function useAssistant(opts: { trackPage: boolean }) {
               return { text: 'Grafana tools are unavailable', isError: true };
             }
             const result = (await client.callTool({ name, arguments: args }, undefined, { signal })) as {
-              content?: Array<{ type?: string; text?: string }>;
+              content?: McpContent[];
               isError?: boolean;
             };
-            const text = (result.content ?? [])
-              .map((c) => (c.type === 'text' && typeof c.text === 'string' ? c.text : JSON.stringify(c)))
-              .join('\n');
-            return { text: text || '(no output)', isError: Boolean(result.isError) };
+            return mcpResult(result.content ?? [], Boolean(result.isError));
           },
           afterTool: (name, result) => {
             if (result.isError) {

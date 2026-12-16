@@ -7,6 +7,7 @@ import {
   durationMs,
   exploreUrl,
   mergeIntegrations,
+  neutralThresholds,
   silenceChanges,
   ruleFormChanges,
   safeGrafanaPath,
@@ -273,5 +274,24 @@ describe('client tools', () => {
       '"queries":[{"refId":"A","datasource":{"uid":"pg","type":"grafana-postgresql-datasource"},"rawSql":"select 1"}]'
     );
     expect(url).toContain('"range":{"from":"now-24h","to":"now"}');
+  });
+
+  it('gives new stat and gauge panels a neutral threshold, keeping set ones and existing panels', () => {
+    const dash: any = {
+      panels: [
+        { id: 1, type: 'stat' },
+        { id: 2, type: 'gauge', fieldConfig: { defaults: { thresholds: { steps: [{ color: 'red', value: null }] } } } },
+        { id: 3, type: 'timeseries' },
+        { id: 4, type: 'row', panels: [{ id: 5, type: 'bargauge' }] },
+        { id: 6, type: 'stat' },
+      ],
+    };
+    neutralThresholds(dash, new Set([6]));
+    const neutral = { mode: 'absolute', steps: [{ color: 'green', value: null }] };
+    expect(dash.panels[0].fieldConfig.defaults.thresholds).toEqual(neutral);
+    expect(dash.panels[1].fieldConfig.defaults.thresholds.steps[0].color).toBe('red');
+    expect(dash.panels[2].fieldConfig).toBeUndefined();
+    expect(dash.panels[3].panels[0].fieldConfig.defaults.thresholds).toEqual(neutral);
+    expect(dash.panels[4].fieldConfig).toBeUndefined();
   });
 });

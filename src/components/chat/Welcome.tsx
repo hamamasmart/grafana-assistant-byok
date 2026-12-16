@@ -22,12 +22,19 @@ export function Welcome({ userName, context, questions, starters, onPick, compac
   const styles = useStyles2(getStyles);
   const first = userName.split(/\s+/)[0];
   const items: Array<{ label: string; prompt: string; context?: ChatContextItem[]; icon: 'bolt' | 'comment-alt' }> = [
-    ...questions.map((q) => ({ label: q.title ?? q.prompt, prompt: q.prompt, context: q.context, icon: 'bolt' as const })),
+    ...questions.map((q) => ({
+      label: q.title ?? q.prompt,
+      prompt: q.prompt,
+      context: q.context,
+      icon: 'bolt' as const,
+    })),
     ...suggestions(context).map((s) => ({ label: s, prompt: s, icon: 'comment-alt' as const })),
     ...starters.map((s) => ({ label: s.label ?? s.message, prompt: s.message, icon: 'comment-alt' as const })),
   ];
   const seen = new Set<string>();
-  const unique = items.filter((i) => (seen.has(i.prompt) ? false : (seen.add(i.prompt), true))).slice(0, compact ? 5 : 8);
+  const unique = items
+    .filter((i) => (seen.has(i.prompt) ? false : (seen.add(i.prompt), true)))
+    .slice(0, compact ? 5 : 8);
   return (
     <div className={styles.welcome}>
       <div className={styles.logo}>
@@ -39,7 +46,13 @@ export function Welcome({ userName, context, questions, starters, onPick, compac
       </p>
       <div className={compact ? styles.listCompact : styles.list}>
         {unique.map((s) => (
-          <button key={s.prompt} type="button" className={styles.suggestion} onClick={() => onPick(s.prompt, s.context)} dir="auto">
+          <button
+            key={s.prompt}
+            type="button"
+            className={styles.suggestion}
+            onClick={() => onPick(s.prompt, s.context)}
+            dir="auto"
+          >
             <Icon name={s.icon} size="sm" className={styles.suggestionIcon} />
             <span>{s.label}</span>
           </button>
@@ -74,7 +87,12 @@ const getStyles = (theme: GrafanaTheme2) => ({
   }),
   title: css({ fontSize: theme.typography.h3.fontSize, margin: theme.spacing(0, 0, 0.5) }),
   subtitle: css({ color: theme.colors.text.secondary, margin: theme.spacing(0, 0, 2.5), maxWidth: 460 }),
-  list: css({ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: theme.spacing(1), width: '100%' }),
+  list: css({
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+    gap: theme.spacing(1),
+    width: '100%',
+  }),
   listCompact: css({ display: 'flex', flexDirection: 'column', gap: theme.spacing(0.75), width: '100%' }),
   suggestion: css({
     display: 'flex',

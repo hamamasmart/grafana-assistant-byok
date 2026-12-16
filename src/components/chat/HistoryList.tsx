@@ -40,7 +40,13 @@ export function HistoryList({ conversations, currentId, disabled, onSelect, onDe
         <React.Fragment key={c.id}>
           {header && <div className={styles.group}>{header}</div>}
           <div className={cx(styles.item, c.id === currentId && styles.active)}>
-            <button type="button" className={styles.title} disabled={disabled} onClick={() => onSelect(c.id)} title={c.title}>
+            <button
+              type="button"
+              className={styles.title}
+              disabled={disabled}
+              onClick={() => onSelect(c.id)}
+              title={c.title}
+            >
               <span dir="auto" className={styles.titleText}>
                 {c.title || 'Untitled'}
               </span>
@@ -63,7 +69,11 @@ export function HistoryList({ conversations, currentId, disabled, onSelect, onDe
 
 const getStyles = (theme: GrafanaTheme2) => ({
   list: css({ display: 'flex', flexDirection: 'column', gap: 2 }),
-  empty: css({ color: theme.colors.text.secondary, fontSize: theme.typography.bodySmall.fontSize, padding: theme.spacing(1) }),
+  empty: css({
+    color: theme.colors.text.secondary,
+    fontSize: theme.typography.bodySmall.fontSize,
+    padding: theme.spacing(1),
+  }),
   group: css({
     fontSize: theme.typography.bodySmall.fontSize,
     color: theme.colors.text.secondary,

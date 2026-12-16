@@ -55,7 +55,9 @@ function Picker({
   onChange,
   label,
   disabled,
+  shrink = 1,
 }: {
+  shrink?: number;
   icon: IconName;
   options: Option[];
   value?: string;
@@ -86,8 +88,9 @@ function Picker({
       <button
         type="button"
         className={styles.picker}
-        aria-label={label}
-        title={label}
+        style={{ flexShrink: shrink }}
+        aria-label={`${label}: ${current.label}`}
+        title={`${label}: ${current.label}`}
         disabled={disabled}
         onClick={(e) => e.stopPropagation()}
       >
@@ -172,6 +175,7 @@ export function Composer(props: Props) {
               <Picker
                 icon="layer-group"
                 label="Mode"
+                shrink={2}
                 options={props.modes}
                 value={props.mode}
                 onChange={props.onModeChange}
@@ -182,6 +186,7 @@ export function Composer(props: Props) {
               <Picker
                 icon="ai"
                 label="Model"
+                shrink={4}
                 options={props.models}
                 value={props.model}
                 onChange={props.onModelChange}
@@ -192,6 +197,7 @@ export function Composer(props: Props) {
               <Picker
                 icon="brain"
                 label="Reasoning effort"
+                shrink={0}
                 options={props.efforts}
                 value={props.effort}
                 onChange={props.onEffortChange}

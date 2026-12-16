@@ -36,7 +36,8 @@ function decorate(html: string, tableWrapClass: string, copyClass: string): stri
  */
 type ComponentMap = Record<string, React.ComponentType<Record<string, unknown>>>;
 
-const TAG = /<([A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+)((?:\s+[A-Za-z_][A-Za-z0-9_-]*=(?:"[^"]*"|'[^']*'|\{[^}]*\}))*)\s*\/>/g;
+const TAG =
+  /<([A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+)((?:\s+[A-Za-z_][A-Za-z0-9_-]*=(?:"[^"]*"|'[^']*'|\{[^}]*\}))*)\s*\/>/g;
 const ATTR = /([A-Za-z_][A-Za-z0-9_-]*)=(?:"([^"]*)"|'([^']*)'|\{([^}]*)\})/g;
 
 function parseAttrs(raw: string): Record<string, unknown> {
@@ -57,7 +58,10 @@ function parseAttrs(raw: string): Record<string, unknown> {
 }
 
 /** Splits text into Markdown and registered component tags (<namespace_Component prop="..."/>). */
-export function splitComponents(text: string, names: Set<string>): Array<{ md: string } | { name: string; props: Record<string, unknown> }> {
+export function splitComponents(
+  text: string,
+  names: Set<string>
+): Array<{ md: string } | { name: string; props: Record<string, unknown> }> {
   if (names.size === 0) {
     return [{ md: text }];
   }
