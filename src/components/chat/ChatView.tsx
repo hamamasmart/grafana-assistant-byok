@@ -286,7 +286,6 @@ export function ChatView({ variant, request, presentation }: Props) {
 
   const settings = (
     <SettingsPanel
-      key={JSON.stringify([a.userRules, a.config?.orgRules ?? []])}
       userRules={a.userRules}
       onSaveUserRules={a.saveUserRules}
       orgRules={a.config?.orgRules ?? []}

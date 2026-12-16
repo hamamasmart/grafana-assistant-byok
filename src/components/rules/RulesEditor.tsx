@@ -32,6 +32,14 @@ export function RulesEditor({
   const styles = useStyles2(getStyles);
   const [draft, setDraft] = useState<Rule[]>(rules);
   const [state, setState] = useState<{ saving?: boolean; saved?: boolean; error?: string }>({});
+  // Rules that arrive later (loaded, or saved elsewhere) replace the draft unless it has unsaved edits.
+  const [shown, setShown] = useState<Rule[]>(rules);
+  if (!sameRules(rules, shown)) {
+    setShown(rules);
+    if (sameRules(draft, shown)) {
+      setDraft(rules);
+    }
+  }
   const dirty = !sameRules(draft, rules);
 
   if (readOnly) {
