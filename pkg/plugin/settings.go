@@ -18,6 +18,10 @@ type Model struct {
 	Reasoning bool `json:"reasoning"`
 	// Vision reports whether the model accepts images (enables the screenshot tool).
 	Vision bool `json:"vision"`
+	// ContextLength is the model's context window in tokens; 0 = ask the provider.
+	ContextLength int `json:"contextLength,omitempty"`
+	// DefaultContext is the context size users start with; 0 = min(window, 128k).
+	DefaultContext int `json:"defaultContext,omitempty"`
 }
 
 // Rule is one organization rule. Disabled rules are kept but not used.

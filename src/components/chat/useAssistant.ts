@@ -1,20 +1,45 @@
 import { capturePage } from '../../assistant/capture';
-import { Rule, parseRules } from '../../assistant/rules';
+import { Rule, parseRules, rulesForPrompt } from '../../assistant/rules';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePageComponents, usePageContext, useQuestions } from '@grafana/assistant';
 import { useRestrictedGrafanaApis } from '@grafana/data';
 import { mcp } from '@grafana/llm';
 import { config, getBackendSrv, locationService, usePluginUserStorage } from '@grafana/runtime';
 import type { AgentDeps } from '../../assistant/agent';
-import { AssistantConfig, fetchConfig, streamCompletion } from '../../assistant/backendClient';
+import { AssistantConfig, ModelOption, fetchConfig, streamCompletion } from '../../assistant/backendClient';
+import {
+  ContextPart,
+  breakdown,
+  calibrate,
+  contextOptions,
+  estimateTokens,
+  fitMessages,
+  messagesTokens,
+  outputReserve,
+} from '../../assistant/budget';
 import { ClientTool, DashboardMutationAPI, buildClientTools, dashboardToOpen } from '../../assistant/clientTools';
-import { PageContext, contextFromLocation } from '../../assistant/context';
+import { PageContext, contextForPrompt, contextFromLocation } from '../../assistant/context';
 import { systemPrompt } from '../../assistant/prompt';
 import { filterToolsByAvailability } from '../../assistant/toolFilter';
 import { PLUGIN_BASE_URL } from '../../constants';
 import { formatItem } from '../../sdk/contextItems';
 import { useAssistantExtensions } from '../../sdk/extensions';
 import { ChatStore, OpenRequest, SendEnv, getChatStore, useChatState } from '../../state/chatStore';
+
+/** What the context meter shows. */
+export interface ContextInfo {
+  parts: ContextPart[];
+  /** Estimated tokens of the next request. */
+  total: number;
+  size: number;
+  contextLength: number;
+  options: number[];
+  /** Kept free for the answer. */
+  reserve: number;
+  /** Prompt tokens the provider reported for the last request. */
+  lastActual?: number;
+  lastTrimmed: boolean;
+}
 
 export type Health = { state: 'loading' } | { state: 'ok' } | { state: 'error'; message: string };
 
@@ -94,6 +119,19 @@ function userTimezone(tz?: string): string {
   return tz && tz !== 'browser' && tz !== 'default' ? tz : Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
+interface Prefs {
+  model?: string;
+  effort?: string;
+  /** Context size chosen per model. */
+  contextSizes?: Record<string, number>;
+}
+
+/** The context size to use: the user's choice or the model's default, within its window. */
+export function effectiveContextSize(model: ModelOption | undefined, chosen: number | undefined): number {
+  const length = model?.contextLength ?? 65536;
+  return Math.min(chosen ?? model?.defaultContext ?? Math.min(length, 131072), length);
+}
+
 const RULES_KEY = 'rules';
 const PREFS_KEY = 'preferences';
 
@@ -113,6 +151,7 @@ export function useAssistant(opts: { trackPage: boolean }) {
   const [health, setHealth] = useState<Health>({ state: 'loading' });
   const [userRules, setUserRules] = useState<Rule[]>([]);
   const prefsLoaded = useRef(false);
+  const prefsRef = useRef<Prefs>({ contextSizes: {} });
 
   useEffect(() => {
     let cancelled = false;
@@ -155,13 +194,16 @@ export function useAssistant(opts: { trackPage: boolean }) {
         return;
       }
       try {
-        const prefs = JSON.parse(p) as { model?: string; effort?: string };
+        const prefs = JSON.parse(p) as Prefs;
+        prefsRef.current = { ...prefs, contextSizes: prefs.contextSizes ?? {} };
         if (prefs.model) {
           store.setModel(prefs.model);
         }
         if (prefs.effort) {
           store.setEffort(prefs.effort);
         }
+        const model = store.getState().model;
+        store.setContextSize(model ? prefs.contextSizes?.[model] : undefined);
       } catch {
         // ignore
       } finally {
@@ -181,19 +223,37 @@ export function useAssistant(opts: { trackPage: boolean }) {
     [userStorage]
   );
 
+  const savePrefs = useCallback(
+    (patch: Partial<Prefs>) => {
+      prefsRef.current = { ...prefsRef.current, ...patch };
+      void userStorage.setItem(PREFS_KEY, JSON.stringify(prefsRef.current));
+    },
+    [userStorage]
+  );
   const setModel = useCallback(
     (model: string) => {
       store.setModel(model);
-      void userStorage.setItem(PREFS_KEY, JSON.stringify({ model, effort: store.getState().effort }));
+      store.setContextSize(prefsRef.current.contextSizes?.[model]);
+      savePrefs({ model });
     },
-    [store, userStorage]
+    [store, savePrefs]
   );
   const setEffort = useCallback(
     (effort: string) => {
       store.setEffort(effort);
-      void userStorage.setItem(PREFS_KEY, JSON.stringify({ model: store.getState().model, effort }));
+      savePrefs({ effort });
     },
-    [store, userStorage]
+    [store, savePrefs]
+  );
+  const setContextSize = useCallback(
+    (size: number) => {
+      store.setContextSize(size);
+      const model = store.getState().model;
+      if (model) {
+        savePrefs({ contextSizes: { ...(prefsRef.current.contextSizes ?? {}), [model]: size } });
+      }
+    },
+    [store, savePrefs]
   );
 
   // Follow the page the user is on (side chat only).
@@ -220,27 +280,44 @@ export function useAssistant(opts: { trackPage: boolean }) {
   }, [opts.trackPage, store]);
 
   const mutationApi = restricted.dashboardMutationAPI;
+
+  /** The tools offered to the model (browser tools + Grafana MCP tools). */
+  const buildTools = useCallback(
+    async (model: string | undefined) => {
+      const modelInfo = assistantConfig?.models.find((m) => m.id === model);
+      const clientTools: ClientTool[] = buildClientTools({
+        mutationApi,
+        functions: extensions.functions,
+        userStorage,
+        capture: modelInfo?.vision ? capturePage : undefined,
+      });
+      const allMcpTools = client ? mcp.convertToolsToOpenAI((await client.listTools()).tools) : [];
+      const mcpTools = filterToolsByAvailability(allMcpTools, await datasourceTypes(), new Set(Object.keys(config.apps ?? {})));
+      const clientNames = new Set(clientTools.map((t) => t.definition.function.name));
+      const tools = [...clientTools.map((t) => t.definition), ...mcpTools.filter((t) => !clientNames.has(t.function.name))];
+      return { clientTools, clientNames, tools, modelInfo };
+    },
+    [assistantConfig, mutationApi, extensions, userStorage, client]
+  );
+
+  // Tool definitions for the context meter (refreshed when the model changes).
+  const [toolDefs, setToolDefs] = useState<unknown[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    buildTools(state.model)
+      .then((t) => !cancelled && setToolDefs(t.tools))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [buildTools, state.model]);
+
   const env: SendEnv = useMemo(
     () => ({
-      makeDeps: async ({ model, effort, mode, skill, context }): Promise<AgentDeps> => {
-        const modelInfo = assistantConfig?.models.find((m) => m.id === model);
-        const clientTools: ClientTool[] = buildClientTools({
-          mutationApi,
-          functions: extensions.functions,
-          userStorage,
-          capture: modelInfo?.vision ? capturePage : undefined,
-        });
-        const allMcpTools = client ? mcp.convertToolsToOpenAI((await client.listTools()).tools) : [];
-        const mcpTools = filterToolsByAvailability(
-          allMcpTools,
-          await datasourceTypes(),
-          new Set(Object.keys(config.apps ?? {}))
-        );
-        const clientNames = new Set(clientTools.map((t) => t.definition.function.name));
-        const tools = [
-          ...clientTools.map((t) => t.definition),
-          ...mcpTools.filter((t) => !clientNames.has(t.function.name)),
-        ];
+      makeDeps: async ({ model, effort, contextSize, mode, skill, context }): Promise<AgentDeps> => {
+        const { clientTools, clientNames, tools, modelInfo } = await buildTools(model);
+        const size = effectiveContextSize(modelInfo, contextSize);
+        const orgRulesText = rulesForPrompt(assistantConfig?.orgRules ?? []);
         const skillInfo = skill ? extensions.skills.find((s) => s.id === skill || s.title === skill) : undefined;
         const prompt = systemPrompt({
           userName: user.name || user.login,
@@ -255,13 +332,26 @@ export function useAssistant(opts: { trackPage: boolean }) {
           canEditOpenDashboard: Boolean(mutationApi && clientNames.has('dashboard_execute')),
           canSee: clientNames.has('look_at_dashboard'),
         });
+        // Fixed part of every request; the conversation gets what's left.
+        const fixed = estimateTokens(prompt) + estimateTokens(tools) + estimateTokens(orgRulesText) + outputReserve(size);
         return {
-          complete: (messages, onUpdate, signal) =>
-            streamCompletion(
-              { model, effort, messages: [{ role: 'system', content: prompt }, ...messages], tools },
+          complete: async (messages, onUpdate, signal) => {
+            const fit = fitMessages(messages, Math.max(1000, size - fixed));
+            const estimated = fixed - outputReserve(size) + messagesTokens(fit.messages);
+            const turn = await streamCompletion(
+              { model, effort, messages: [{ role: 'system', content: prompt }, ...fit.messages], tools },
               onUpdate,
               signal
-            ),
+            );
+            if (!turn.usage) {
+              return turn;
+            }
+            calibrate(estimated, turn.usage.promptTokens);
+            return {
+              ...turn,
+              usage: { ...turn.usage, contextSize: size, dropped: fit.dropped || undefined, shortened: fit.shortened || undefined },
+            };
+          },
           callTool: async (name, args, signal) => {
             const local = clientTools.find((t) => t.definition.function.name === name);
             if (local) {
@@ -291,7 +381,7 @@ export function useAssistant(opts: { trackPage: boolean }) {
         };
       },
     }),
-    [client, mutationApi, extensions, userStorage, user, userRules, pageItems, assistantConfig]
+    [client, mutationApi, extensions, user, userRules, pageItems, assistantConfig, buildTools]
   );
 
   const send = useCallback(
@@ -302,6 +392,67 @@ export function useAssistant(opts: { trackPage: boolean }) {
   );
 
   const open = useCallback((req: OpenRequest) => store.open(req, env), [store, env]);
+
+  const contextInfo: ContextInfo | null = useMemo(() => {
+    if (!assistantConfig) {
+      return null;
+    }
+    const modelInfo = assistantConfig.models.find((m) => m.id === state.model);
+    const size = effectiveContextSize(modelInfo, state.contextSize);
+    const contextLength = modelInfo?.contextLength ?? size;
+    const instructions = systemPrompt({
+      userName: user.name || user.login,
+      userRole: user.orgRole,
+      now: new Date(),
+      timezone: userTimezone(user.timezone),
+      mode: state.mode,
+      contributedModes: extensions.modes,
+      skill: state.skill ? extensions.skills.find((s) => s.id === state.skill || s.title === state.skill) : undefined,
+      canEditOpenDashboard: Boolean(mutationApi),
+      canSee: Boolean(modelInfo?.vision),
+    });
+    const pageContext = [
+      ...(state.context ? [contextForPrompt(state.context)] : []),
+      ...state.attached.map(formatItem),
+      ...pageItems.map(formatItem),
+    ];
+    const parts = breakdown({
+      instructions,
+      orgRules: rulesForPrompt(assistantConfig.orgRules),
+      userRules: rulesForPrompt(userRules),
+      pageContext,
+      tools: toolDefs,
+      messages: state.current.messages,
+      draft: state.input,
+    });
+    const last = [...state.current.exchanges].reverse().find((e) => e.usage?.contextTokens);
+    return {
+      parts,
+      total: parts.reduce((n, p) => n + p.tokens, 0),
+      size,
+      contextLength,
+      options: contextOptions(contextLength),
+      reserve: outputReserve(size),
+      lastActual: last?.usage?.contextTokens,
+      lastTrimmed: last?.usage ? (last.usage.dropped ?? 0) + (last.usage.shortened ?? 0) > 0 : false,
+    };
+  }, [
+    assistantConfig,
+    state.model,
+    state.contextSize,
+    state.mode,
+    state.skill,
+    state.context,
+    state.attached,
+    state.current,
+    state.input,
+    user,
+    extensions,
+    mutationApi,
+    pageItems,
+    userRules,
+    toolDefs,
+  ]);
 
   const ready = health.state === 'ok';
   return {
@@ -319,6 +470,8 @@ export function useAssistant(opts: { trackPage: boolean }) {
     saveUserRules,
     setModel,
     setEffort,
+    setContextSize,
+    contextInfo,
     extensions,
     questions,
     components,

@@ -29,6 +29,7 @@ type App struct {
 	backend.CallResourceHandler
 	settings Settings
 	client   *http.Client
+	models   providerModels
 }
 
 // NewApp creates an App from the instance settings.
@@ -90,7 +91,7 @@ func isAdmin(ctx context.Context) bool {
 func (a *App) handleConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"configured":    a.settings.apiKey != "",
-		"models":        a.settings.Models,
+		"models":        resolveModels(a.settings.Models, a.models.contextLengths(r.Context(), a.client, a.settings.ProviderURL, a.settings.apiKey)),
 		"defaultModel":  a.settings.DefaultModel,
 		"efforts":       Efforts,
 		"defaultEffort": a.settings.DefaultEffort,

@@ -97,6 +97,7 @@ function formatUsage(exchange: Exchange, modelLabel?: string): string | null {
   const parts = [
     modelLabel,
     tokens ? `${tokens.toLocaleString()} tokens` : undefined,
+    u.generationMs && u.completionTokens ? `${Math.round(u.completionTokens / (u.generationMs / 1000))} tok/s` : undefined,
     u.cost !== undefined ? `$${u.cost < 0.01 ? u.cost.toFixed(4) : u.cost.toFixed(2)}` : undefined,
   ];
   return parts.filter(Boolean).join(' · ');

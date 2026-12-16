@@ -41,13 +41,15 @@ export interface ChatState {
   focusTick: number;
   model?: string;
   effort?: string;
+  /** Context size chosen for the current model (tokens); unset = the model's default. */
+  contextSize?: number;
   mode: string;
   skill?: string;
 }
 
 export interface SendEnv {
   /** Builds the model/tool transport for this message. */
-  makeDeps: (opts: { model?: string; effort?: string; mode: string; skill?: string; context: string[] }) => Promise<AgentDeps>;
+  makeDeps: (opts: { model?: string; effort?: string; contextSize?: number; mode: string; skill?: string; context: string[] }) => Promise<AgentDeps>;
 }
 
 type Listener = () => void;
@@ -115,6 +117,10 @@ export class ChatStore {
 
   setEffort(effort: string) {
     this.set({ effort });
+  }
+
+  setContextSize(contextSize: number | undefined) {
+    this.set({ contextSize });
   }
 
   setMode(mode: string) {
@@ -288,6 +294,7 @@ export class ChatStore {
       const deps = await env.makeDeps({
         model: this.state.model,
         effort: this.state.effort,
+        contextSize: this.state.contextSize,
         mode: this.state.mode,
         skill: this.state.skill,
         context: contextBlocks,

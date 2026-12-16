@@ -192,3 +192,25 @@ func TestOrgRules(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, body["messages"].([]any), 1, "no system message when every rule is off")
 }
+
+func TestModelContextSizes(t *testing.T) {
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/v1/models", r.URL.Path)
+		_, _ = w.Write([]byte(`{"data":[{"id":"big","context_length":1000000},{"id":"small","top_provider":{"context_length":32768}}]}`))
+	}))
+	defer provider.Close()
+	a := newTestApp(t, `{"providerUrl":"`+provider.URL+`/v1","models":[{"id":"big"},{"id":"small","defaultContext":64000},{"id":"set","contextLength":200000,"defaultContext":50000},{"id":"unknown"}]}`, "k")
+	var cfg struct {
+		Models []modelInfo `json:"models"`
+	}
+	rec := call(t, a, http.MethodGet, "/config", "", &backend.User{Login: "x", Role: "Viewer"})
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &cfg))
+	got := map[string][2]int{}
+	for _, m := range cfg.Models {
+		got[m.ID] = [2]int{m.ContextLength, m.DefaultContext}
+	}
+	assert.Equal(t, [2]int{1000000, 131072}, got["big"], "detected window, default capped at 128k")
+	assert.Equal(t, [2]int{32768, 32768}, got["small"], "a default above the window is clamped")
+	assert.Equal(t, [2]int{200000, 50000}, got["set"], "admin values win")
+	assert.Equal(t, [2]int{65536, 65536}, got["unknown"], "fallback when nobody knows")
+}
