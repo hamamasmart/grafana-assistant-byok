@@ -16,7 +16,10 @@ await page.fill('input[name="user"]', 'admin');
 await page.fill('input[name="password"]', 'admin');
 await page.click('button[type="submit"]');
 // admin/admin: Grafana asks for a new password on the login page; skip it.
-await page.getByRole('button', { name: /^skip$/i }).click({ timeout: 8000 }).catch(() => {});
+await page
+  .getByRole('button', { name: /^skip$/i })
+  .click({ timeout: 8000 })
+  .catch(() => {});
 await page.waitForURL((u) => !u.pathname.startsWith('/login'));
 
 const results = [];
@@ -26,13 +29,16 @@ const api = (path) => page.evaluate(async (p) => (await fetch(p)).json(), path);
 // Discard, as a user would (tools wait for the page to really change).
 let discarded = 0;
 const run = async (tool, args = {}) => {
-  await page.evaluate(([t, a]) => {
-    window.__compat = { done: false };
-    window.__assistantTools.run(t, a).then(
-      (r) => (window.__compat = { done: true, r }),
-      (e) => (window.__compat = { done: true, r: { text: String(e), isError: true } })
-    );
-  }, [tool, args]);
+  await page.evaluate(
+    ([t, a]) => {
+      window.__compat = { done: false };
+      window.__assistantTools.run(t, a).then(
+        (r) => (window.__compat = { done: true, r }),
+        (e) => (window.__compat = { done: true, r: { text: String(e), isError: true } })
+      );
+    },
+    [tool, args]
+  );
   for (let i = 0; i < 600; i++) {
     const state = await page.evaluate(() => window.__compat);
     if (state.done) {
@@ -41,7 +47,10 @@ const run = async (tool, args = {}) => {
     }
     const discard = page.getByRole('button', { name: /^discard/i });
     if (await discard.count()) {
-      await discard.first().click().catch(() => {});
+      await discard
+        .first()
+        .click()
+        .catch(() => {});
       discarded++;
     }
     await page.waitForTimeout(250);
@@ -69,7 +78,9 @@ const path = () => new URL(page.url()).pathname;
 const before = {
   dashVersion: (await api(`/api/dashboards/uid/${dash}`)).dashboard.version,
   rule: JSON.stringify(await api(`/api/v1/provisioning/alert-rules/${rule}`), ['for', 'labels', 'title']),
-  contactPoints: JSON.stringify((await api('/api/v1/provisioning/contact-points')).map((c) => [c.name, c.disableResolveMessage])),
+  contactPoints: JSON.stringify(
+    (await api('/api/v1/provisioning/contact-points')).map((c) => [c.name, c.disableResolveMessage])
+  ),
   silence: (await api(`/api/alertmanager/grafana/api/v2/silence/${silence}`)).comment,
   dashboards: (await api('/api/search?type=dash-db')).length,
   rules: (await api('/api/v1/provisioning/alert-rules')).length,
@@ -78,66 +89,163 @@ const before = {
 // Open the side chat on the dashboard (mounts the tools hook).
 await page.goto(`${base}/d/${dash}`);
 await page.waitForTimeout(3000);
-await page.getByRole('button', { name: /Grafana Assistant/ }).first().click();
-const hooked = await page.waitForFunction(() => window.__assistantTools?.names?.length > 0, null, { timeout: 30000 }).then(() => true).catch(() => false);
+await page
+  .getByRole('button', { name: /Grafana Assistant/ })
+  .first()
+  .click();
+const hooked = await page
+  .waitForFunction(() => window.__assistantTools?.names?.length > 0, null, { timeout: 30000 })
+  .then(() => true)
+  .catch(() => false);
 check('side chat + tools load', hooked);
 if (!hooked) {
   console.log(JSON.stringify({ version, results, pageErrors }, null, 1));
   process.exit(1);
 }
 const names = await page.evaluate(() => window.__assistantTools.names);
-const expected = ['get_current', 'open_dashboard', 'create_dashboard', 'edit_dashboard', 'open_alert_rule', 'create_alert_rule', 'edit_alert_rule', 'open_contact_point', 'create_contact_point', 'edit_contact_point', 'open_silence', 'create_silence', 'edit_silence', 'open_explore', 'open_notification_policies'];
-check('all tools offered', expected.every((n) => names.includes(n)), expected.filter((n) => !names.includes(n)).join(','));
+const expected = [
+  'get_current',
+  'open_dashboard',
+  'create_dashboard',
+  'edit_dashboard',
+  'open_alert_rule',
+  'create_alert_rule',
+  'edit_alert_rule',
+  'open_contact_point',
+  'create_contact_point',
+  'edit_contact_point',
+  'open_silence',
+  'create_silence',
+  'edit_silence',
+  'open_explore',
+  'open_notification_policies',
+];
+check(
+  'all tools offered',
+  expected.every((n) => names.includes(n)),
+  expected.filter((n) => !names.includes(n)).join(',')
+);
 
 let r = await run('get_current');
 let cur = JSON.parse(r.text || '{}');
 check('get_current: dashboard', cur.kind === 'dashboard' && cur.dashboard?.panels?.[0]?.title === 'Walk', r.text);
 
-r = await run('edit_dashboard', { operations: [{ op: 'replace', path: '/panels/id=1/title', value: 'Walk (edited)' }] });
-const titles = await page.locator('[data-testid^="data-testid Panel header"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')));
+r = await run('edit_dashboard', {
+  operations: [{ op: 'replace', path: '/panels/id=1/title', value: 'Walk (edited)' }],
+});
+const titles = await page
+  .locator('[data-testid^="data-testid Panel header"]')
+  .evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')));
 check('edit_dashboard (patch)', !r.isError && titles.some((t) => t.endsWith('Walk (edited)')), r.text);
 
 r = await run('open_dashboard', { uid: dash });
 check('open_dashboard', !r.isError && path().startsWith(`/d/${dash}`), path());
 
 r = await run('create_dashboard', {
-  dashboard: { title: 'Compat new', time: { from: 'now-6h', to: 'now' }, panels: [{ id: 1, type: 'timeseries', title: 'New walk', gridPos: { x: 0, y: 0, w: 12, h: 8 }, datasource: { type: 'grafana-testdata-datasource', uid: ds }, targets: [{ refId: 'A', scenarioId: 'random_walk' }] }] },
+  dashboard: {
+    title: 'Compat new',
+    time: { from: 'now-6h', to: 'now' },
+    panels: [
+      {
+        id: 1,
+        type: 'timeseries',
+        title: 'New walk',
+        gridPos: { x: 0, y: 0, w: 12, h: 8 },
+        datasource: { type: 'grafana-testdata-datasource', uid: ds },
+        targets: [{ refId: 'A', scenarioId: 'random_walk' }],
+      },
+    ],
+  },
 });
 const newPanels = await page.locator('[data-viz-panel-key]').count();
-check('create_dashboard', !r.isError && path().startsWith('/dashboard/new') && newPanels === 1, `${path()} panels=${newPanels} ${r.text}`);
+check(
+  'create_dashboard',
+  !r.isError && path().startsWith('/dashboard/new') && newPanels === 1,
+  `${path()} panels=${newPanels} ${r.text}`
+);
 
 r = await run('open_alert_rule', { uid: rule });
 await page.waitForTimeout(1500);
 cur = JSON.parse((await run('get_current')).text || '{}');
-check('open_alert_rule + get_current (view)', !r.isError && path().includes(`/alerting/grafana/${rule}/view`) && cur.kind === 'alert_rule' && cur.rule?.title === 'Compat rule', path());
+check(
+  'open_alert_rule + get_current (view)',
+  !r.isError &&
+    path().includes(`/alerting/grafana/${rule}/view`) &&
+    cur.kind === 'alert_rule' &&
+    cur.rule?.title === 'Compat rule',
+  path()
+);
 
-const ruleData = JSON.parse(before.rule ? JSON.stringify((await api(`/api/v1/provisioning/alert-rules/${rule}`)).data) : '[]');
-r = await run('create_alert_rule', { title: 'Compat new rule', data: ruleData, condition: 'C', folder_uid: (await api(`/api/v1/provisioning/alert-rules/${rule}`)).folderUID, group: 'g1', labels: { team: 'compat' } });
+const ruleData = JSON.parse(
+  before.rule ? JSON.stringify((await api(`/api/v1/provisioning/alert-rules/${rule}`)).data) : '[]'
+);
+r = await run('create_alert_rule', {
+  title: 'Compat new rule',
+  data: ruleData,
+  condition: 'C',
+  folder_uid: (await api(`/api/v1/provisioning/alert-rules/${rule}`)).folderUID,
+  group: 'g1',
+  labels: { team: 'compat' },
+});
 let v = await formValues();
-check('create_alert_rule', !r.isError && v?.name === 'Compat new rule' && v?.queries?.length === 3, JSON.stringify({ name: v?.name, q: v?.queries?.length }));
+check(
+  'create_alert_rule',
+  !r.isError && v?.name === 'Compat new rule' && v?.queries?.length === 3,
+  JSON.stringify({ name: v?.name, q: v?.queries?.length })
+);
 
 r = await run('edit_alert_rule', { uid: rule, pending_period: '10m', labels: { severity: 'warning' } });
 v = await formValues();
-check('edit_alert_rule', !r.isError && v?.evaluateFor === '10m' && v?.labels?.some((l) => l.key === 'severity'), `${path()} ${r.text} ${JSON.stringify({ for: v?.evaluateFor, uid: v?.uid, labels: v?.labels })}`);
+check(
+  'edit_alert_rule',
+  !r.isError && v?.evaluateFor === '10m' && v?.labels?.some((l) => l.key === 'severity'),
+  `${path()} ${r.text} ${JSON.stringify({ for: v?.evaluateFor, uid: v?.uid, labels: v?.labels })}`
+);
 cur = JSON.parse((await run('get_current')).text || '{}');
 check('get_current (rule form)', cur.kind === 'alert_rule' && cur.form?.evaluateFor === '10m', cur.kind);
 
 r = await run('open_contact_point', { name: 'Compat webhook' });
 check('open_contact_point', !r.isError && path().includes('/alerting/notifications/receivers/'), r.text);
 
-r = await run('create_contact_point', { name: 'Compat email', integrations: [{ type: 'email', settings: { addresses: 'ops@example.com' } }] });
+r = await run('create_contact_point', {
+  name: 'Compat email',
+  integrations: [{ type: 'email', settings: { addresses: 'ops@example.com' } }],
+});
 v = await formValues();
-check('create_contact_point', !r.isError && v?.name === 'Compat email' && v?.items?.[0]?.settings?.addresses === 'ops@example.com', JSON.stringify({ name: v?.name, items: v?.items?.length }));
+check(
+  'create_contact_point',
+  !r.isError && v?.name === 'Compat email' && v?.items?.[0]?.settings?.addresses === 'ops@example.com',
+  JSON.stringify({ name: v?.name, items: v?.items?.length })
+);
 
-r = await run('edit_contact_point', { name: 'Compat webhook', integrations: [{ index: 0, disable_resolve_message: true }] });
+r = await run('edit_contact_point', {
+  name: 'Compat webhook',
+  integrations: [{ index: 0, disable_resolve_message: true }],
+});
 v = await formValues();
-check('edit_contact_point', !r.isError && v?.items?.[0]?.disableResolveMessage === true && v?.items?.[0]?.settings?.url, JSON.stringify(v?.items?.[0] ?? null));
+check(
+  'edit_contact_point',
+  !r.isError && v?.items?.[0]?.disableResolveMessage === true && v?.items?.[0]?.settings?.url,
+  JSON.stringify(v?.items?.[0] ?? null)
+);
 cur = JSON.parse((await run('get_current')).text || '{}');
-check('get_current (contact point form)', cur.kind === 'contact_point' && cur.form?.integrations?.[0]?.type === 'webhook', cur.kind);
+check(
+  'get_current (contact point form)',
+  cur.kind === 'contact_point' && cur.form?.integrations?.[0]?.type === 'webhook',
+  cur.kind
+);
 
-r = await run('create_silence', { matchers: [{ name: 'alertname', value: 'Compat rule' }], comment: 'compat new', duration: '2h' });
+r = await run('create_silence', {
+  matchers: [{ name: 'alertname', value: 'Compat rule' }],
+  comment: 'compat new',
+  duration: '2h',
+});
 v = await formValues();
-check('create_silence', !r.isError && v?.comment === 'compat new' && v?.matchers?.[0]?.value === 'Compat rule', JSON.stringify({ c: v?.comment }));
+check(
+  'create_silence',
+  !r.isError && v?.comment === 'compat new' && v?.matchers?.[0]?.value === 'Compat rule',
+  JSON.stringify({ c: v?.comment })
+);
 
 r = await run('edit_silence', { id: silence, comment: 'compat edited' });
 v = await formValues();
@@ -149,7 +257,11 @@ check('open_silence', !r.isError && path().includes(`/alerting/silence/${silence
 r = await run('open_explore', { datasource_uid: ds, queries: [{ scenarioId: 'random_walk' }], from: 'now-30m' });
 await page.waitForTimeout(1500);
 cur = JSON.parse((await run('get_current')).text || '{}');
-check('open_explore + get_current (explore)', !r.isError && path().startsWith('/explore') && cur.kind === 'explore', JSON.stringify(cur.panes ?? cur.kind).slice(0, 120));
+check(
+  'open_explore + get_current (explore)',
+  !r.isError && path().startsWith('/explore') && cur.kind === 'explore',
+  JSON.stringify(cur.panes ?? cur.kind).slice(0, 120)
+);
 
 r = await run('open_notification_policies');
 check('open_notification_policies', !r.isError && path().startsWith('/alerting/routes'), path());
@@ -158,7 +270,9 @@ check('open_notification_policies', !r.isError && path().startsWith('/alerting/r
 const after = {
   dashVersion: (await api(`/api/dashboards/uid/${dash}`)).dashboard.version,
   rule: JSON.stringify(await api(`/api/v1/provisioning/alert-rules/${rule}`), ['for', 'labels', 'title']),
-  contactPoints: JSON.stringify((await api('/api/v1/provisioning/contact-points')).map((c) => [c.name, c.disableResolveMessage])),
+  contactPoints: JSON.stringify(
+    (await api('/api/v1/provisioning/contact-points')).map((c) => [c.name, c.disableResolveMessage])
+  ),
   silence: (await api(`/api/alertmanager/grafana/api/v2/silence/${silence}`)).comment,
   dashboards: (await api('/api/search?type=dash-db')).length,
   rules: (await api('/api/v1/provisioning/alert-rules')).length,
