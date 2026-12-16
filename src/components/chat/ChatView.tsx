@@ -9,6 +9,8 @@ import { chipOf } from '../../sdk/contextItems';
 import type { OpenRequest } from '../../state/chatStore';
 import { testIds } from '../testIds';
 import { Chip, Composer, Option } from './Composer';
+import { ContextMeter } from './ContextMeter';
+import { SummaryDivider } from './SummaryDivider';
 import { HistoryList } from './HistoryList';
 import { ExchangeView } from './Messages';
 import { SettingsPanel } from './SettingsPanel';
@@ -57,6 +59,9 @@ export function ChatView({ variant, request, presentation }: Props) {
 
   const busy = state.live !== null;
   const exchanges = state.current.exchanges;
+  // The first exchange the model still sees verbatim (earlier ones are summarized).
+  const upTo = state.current.compaction?.upTo;
+  const summaryAt = upTo === undefined ? -1 : exchanges.findIndex((ex) => (ex.messagesBefore ?? 0) >= upTo);
 
   // Requests from openAssistant()/toggleAssistant() anywhere in Grafana. The
   // sidebar remounts this view per request (key), so it starts on the chat.
@@ -118,22 +123,49 @@ export function ChatView({ variant, request, presentation }: Props) {
   };
 
   const modes: Option[] = useMemo(
-    () => [...BUILT_IN_MODES, ...a.extensions.modes.map((m) => ({ value: m.modeId, label: m.label, description: m.description }))],
+    () => [
+      ...BUILT_IN_MODES,
+      ...a.extensions.modes.map((m) => ({ value: m.modeId, label: m.label, description: m.description })),
+    ],
     [a.extensions.modes]
   );
   const models: Option[] = (a.config?.models ?? []).map((m) => ({ value: m.id, label: m.label || m.id }));
   const modelInfo = a.config?.models.find((m) => m.id === state.model);
-  const efforts: Option[] = modelInfo?.reasoning ? (a.config?.efforts ?? []).map((e) => ({ value: e, label: EFFORT_LABELS[e]?.label ?? e, description: EFFORT_LABELS[e]?.description })) : [];
+  const efforts: Option[] = modelInfo?.reasoning
+    ? (a.config?.efforts ?? []).map((e) => ({
+        value: e,
+        label: EFFORT_LABELS[e]?.label ?? e,
+        description: EFFORT_LABELS[e]?.description,
+      }))
+    : [];
 
   const chips: Chip[] = [
     ...(sidebar && state.context
-      ? [{ id: 'page', label: contextLabel(state.context), icon: contextIcon(state.context), title: 'This page is attached as context', onRemove: () => store.dismissContext() }]
+      ? [
+          {
+            id: 'page',
+            label: contextLabel(state.context),
+            icon: contextIcon(state.context),
+            title: 'This page is attached as context',
+            onRemove: () => store.dismissContext(),
+          },
+        ]
       : []),
     ...state.attached.map((item) => {
       const c = chipOf(item);
       return { ...c, onRemove: () => store.detach(c.id) };
     }),
-    ...(state.skill ? [{ id: 'skill', label: `/${state.skill}`, icon: 'book-open', title: 'Skill', onRemove: () => store.setSkill(undefined) }] : []),
+    ...(state.skill
+      ? [
+          {
+            id: 'skill',
+            label: `/${state.skill}`,
+            icon: 'book-open',
+            title: 'Skill',
+            onRemove: () => store.setSkill(undefined),
+          },
+        ]
+      : []),
   ];
 
   const warnings = (
@@ -145,7 +177,8 @@ export function ChatView({ variant, request, presentation }: Props) {
       )}
       {health.state === 'ok' && !a.mcpEnabled && (
         <Alert title="Grafana tools are unavailable" severity="info" className={styles.alert}>
-          {a.mcpError?.message ?? 'The Grafana LLM plugin’s MCP server is off, so I can only answer from what you tell me.'}
+          {a.mcpError?.message ??
+            'The Grafana LLM plugin’s MCP server is off, so I can only answer from what you tell me.'}
         </Alert>
       )}
     </>
@@ -169,17 +202,22 @@ export function ChatView({ variant, request, presentation }: Props) {
         />
       ) : (
         exchanges.map((ex, i) => (
-          <ExchangeView
-            key={`${state.current.id}-${i}`}
-            exchange={ex}
-            live={i === exchanges.length - 1 ? state.live : null}
-            isLast={i === exchanges.length - 1}
-            busy={busy}
-            onRetry={() => a.send(ex.user, true)}
-            onEdit={edit}
-            modelLabel={a.config?.models.find((m) => m.id === ex.model)?.label}
-            components={a.components as Record<string, React.ComponentType<Record<string, unknown>>>}
-          />
+          <React.Fragment key={`${state.current.id}-${i}`}>
+            {i === summaryAt && state.current.compaction && (
+              <SummaryDivider summary={state.current.compaction.summary} />
+            )}
+            <ExchangeView
+              exchange={ex}
+              live={i === exchanges.length - 1 ? state.live : null}
+              isLast={i === exchanges.length - 1}
+              busy={busy}
+              onRetry={() => a.send(ex.user, true)}
+              onContinue={() => a.send('Continue')}
+              onEdit={edit}
+              modelLabel={a.config?.models.find((m) => m.id === ex.model)?.label}
+              components={a.components as Record<string, React.ComponentType<Record<string, unknown>>>}
+            />
+          </React.Fragment>
         ))
       )}
     </div>
@@ -203,6 +241,30 @@ export function ChatView({ variant, request, presentation }: Props) {
       efforts={efforts}
       effort={state.effort}
       onEffortChange={a.setEffort}
+      extraActions={
+        <IconButton
+          name={state.attachScreen ? 'eye' : 'eye-slash'}
+          size="sm"
+          variant={state.attachScreen ? 'primary' : 'secondary'}
+          tooltip={
+            state.attachScreen
+              ? "Attaching what's on screen to each message (dashboard JSON, form values). Click to stop."
+              : "Attach what's on screen to each message (the assistant can also read it itself)"
+          }
+          aria-pressed={state.attachScreen}
+          onClick={() => store.setAttachScreen(!state.attachScreen)}
+        />
+      }
+      status={
+        a.contextInfo && (
+          <ContextMeter
+            info={a.contextInfo}
+            onSizeChange={a.setContextSize}
+            onCompact={() => void a.compactNow()}
+            disabled={busy}
+          />
+        )
+      }
       placeholder={editing ? 'Edit your message…' : undefined}
       autoFocus={sidebar}
       focusRequest={state.focusTick}
@@ -224,17 +286,22 @@ export function ChatView({ variant, request, presentation }: Props) {
 
   const settings = (
     <SettingsPanel
-      key={`${a.userRules}\u0000${a.config?.orgRules ?? ''}`}
+      key={JSON.stringify([a.userRules, a.config?.orgRules ?? []])}
       userRules={a.userRules}
       onSaveUserRules={a.saveUserRules}
-      orgRules={a.config?.orgRules ?? ''}
+      orgRules={a.config?.orgRules ?? []}
       isAdmin={Boolean(a.config?.isAdmin)}
       onOrgRulesSaved={() => resetAssistantCaches()}
     />
   );
 
   const scrollButton = !atBottom && view === 'chat' && exchanges.length > 0 && (
-    <button type="button" className={styles.scrollButton} onClick={scrollToBottom} aria-label="Scroll to the latest message">
+    <button
+      type="button"
+      className={styles.scrollButton}
+      onClick={scrollToBottom}
+      aria-label="Scroll to the latest message"
+    >
       <Icon name="arrow-down" />
     </button>
   );
@@ -292,7 +359,11 @@ export function ChatView({ variant, request, presentation }: Props) {
               getAppEvents().publish({ type: 'close-extension-sidebar', payload: undefined });
             }}
           />
-          <IconButton name="times" tooltip="Close" onClick={() => getAppEvents().publish({ type: 'close-extension-sidebar', payload: undefined })} />
+          <IconButton
+            name="times"
+            tooltip="Close"
+            onClick={() => getAppEvents().publish({ type: 'close-extension-sidebar', payload: undefined })}
+          />
         </div>
         {view === 'history' ? (
           <div className={styles.pane}>{history}</div>
@@ -331,7 +402,12 @@ export function ChatView({ variant, request, presentation }: Props) {
           </Button>
         </div>
         <div className={styles.pageHistoryList}>{history}</div>
-        <Button icon="cog" variant="secondary" fill="text" onClick={() => setView(view === 'settings' ? 'chat' : 'settings')}>
+        <Button
+          icon="cog"
+          variant="secondary"
+          fill="text"
+          onClick={() => setView(view === 'settings' ? 'chat' : 'settings')}
+        >
           Rules and settings
         </Button>
       </aside>
@@ -352,7 +428,13 @@ export function ChatView({ variant, request, presentation }: Props) {
 }
 
 const getStyles = (theme: GrafanaTheme2) => ({
-  sidebar: css({ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, background: theme.colors.background.primary }),
+  sidebar: css({
+    display: 'flex',
+    flexDirection: 'column',
+    height: '100%',
+    minHeight: 0,
+    background: theme.colors.background.primary,
+  }),
   floating: css({ borderRadius: theme.shape.radius.default, overflow: 'hidden' }),
   header: css({
     display: 'flex',
@@ -415,6 +497,13 @@ const getStyles = (theme: GrafanaTheme2) => ({
   }),
   pageHistoryList: css({ flex: 1, minHeight: 0, overflowY: 'auto' }),
   pageMain: css({ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }),
-  column: css({ width: '100%', maxWidth: 820, margin: '0 auto', display: 'flex', flexDirection: 'column', minHeight: '100%' }),
+  column: css({
+    width: '100%',
+    maxWidth: 820,
+    margin: '0 auto',
+    display: 'flex',
+    flexDirection: 'column',
+    minHeight: '100%',
+  }),
   composerPage: css({ minHeight: 0, paddingTop: theme.spacing(1) }),
 });

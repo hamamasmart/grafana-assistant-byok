@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
@@ -30,6 +29,7 @@ type App struct {
 	backend.CallResourceHandler
 	settings Settings
 	client   *http.Client
+	models   providerModels
 }
 
 // NewApp creates an App from the instance settings.
@@ -91,7 +91,7 @@ func isAdmin(ctx context.Context) bool {
 func (a *App) handleConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"configured":    a.settings.apiKey != "",
-		"models":        a.settings.Models,
+		"models":        resolveModels(a.settings.Models, a.models.contextLengths(r.Context(), a.client, a.settings.ProviderURL, a.settings.apiKey)),
 		"defaultModel":  a.settings.DefaultModel,
 		"efforts":       Efforts,
 		"defaultEffort": a.settings.DefaultEffort,
@@ -145,7 +145,7 @@ func (a *App) upstreamRequest(req chatRequest) (map[string]any, error) {
 		return nil, fmt.Errorf("no messages")
 	}
 	messages := make([]any, 0, len(req.Messages)+1)
-	if rules := strings.TrimSpace(a.settings.OrgRules); rules != "" {
+	if rules := a.settings.OrgRules.Prompt(); rules != "" {
 		messages = append(messages, map[string]string{
 			"role":    "system",
 			"content": "Organization rules set by the Grafana admin. Always follow them:\n" + rules,

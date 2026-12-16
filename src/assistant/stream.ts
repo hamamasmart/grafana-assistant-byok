@@ -13,6 +13,17 @@ export interface Usage {
   reasoningTokens?: number;
   /** Cost in USD, when the provider reports it (OpenRouter does). */
   cost?: number;
+  /** Time spent generating output (first streamed token to the end), summed over rounds. */
+  generationMs?: number;
+  /** Time from sending the first request to its first streamed token. */
+  firstTokenMs?: number;
+  /** Prompt tokens of the last request: how full the context was. */
+  contextTokens?: number;
+  /** The context size the conversation was fitted into. */
+  contextSize?: number;
+  /** Messages left out / tool results shortened to fit the context size. */
+  dropped?: number;
+  shortened?: number;
 }
 
 export interface AssistantTurn {

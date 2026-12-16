@@ -5,6 +5,7 @@
 import { getBackendSrv } from '@grafana/runtime';
 import { lastValueFrom } from 'rxjs';
 import { PLUGIN_ID } from '../constants';
+import { Rule, parseRules } from './rules';
 import { AssistantTurn, SSEParser, applyChunk, emptyTurn } from './stream';
 
 const BASE = `/api/plugins/${PLUGIN_ID}/resources`;
@@ -13,6 +14,12 @@ export interface ModelOption {
   id: string;
   label?: string;
   reasoning?: boolean;
+  /** Accepts images (enables the screenshot tool). */
+  vision?: boolean;
+  /** Context window (tokens), from the admin or the provider. */
+  contextLength?: number;
+  /** Context size users start with. */
+  defaultContext?: number;
 }
 
 export interface AssistantConfig {
@@ -21,13 +28,15 @@ export interface AssistantConfig {
   defaultModel: string;
   efforts: string[];
   defaultEffort: string;
-  orgRules: string;
+  orgRules: Rule[];
   isAdmin: boolean;
 }
 
 export async function fetchConfig(): Promise<AssistantConfig> {
-  const res = await lastValueFrom(getBackendSrv().fetch<AssistantConfig>({ url: `${BASE}/config`, showErrorAlert: false }));
-  return res.data;
+  const res = await lastValueFrom(
+    getBackendSrv().fetch<AssistantConfig>({ url: `${BASE}/config`, showErrorAlert: false })
+  );
+  return { ...res.data, orgRules: parseRules(res.data.orgRules) };
 }
 
 export interface CompletionRequest {
@@ -47,6 +56,7 @@ export async function streamCompletion(
   onUpdate: (turn: AssistantTurn) => void,
   signal: AbortSignal
 ): Promise<AssistantTurn> {
+  const started = performance.now();
   const res = await fetch(`${BASE}/chat/completions`, {
     method: 'POST',
     credentials: 'same-origin',
@@ -71,6 +81,7 @@ export async function streamCompletion(
     }
     throw new Error(message);
   }
+  let firstToken: number | undefined;
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   const parser = new SSEParser();
@@ -94,9 +105,28 @@ export async function streamCompletion(
       if (err) {
         throw new Error(err.message ?? 'The model returned an error');
       }
+      const before = turn;
       turn = applyChunk(turn, chunk);
+      if (
+        firstToken === undefined &&
+        (turn.content !== before.content || turn.reasoning !== before.reasoning || turn.toolCalls !== before.toolCalls)
+      ) {
+        firstToken = performance.now();
+      }
       onUpdate(turn);
     }
+  }
+  if (turn.usage) {
+    const end = performance.now();
+    turn = {
+      ...turn,
+      usage: {
+        ...turn.usage,
+        generationMs: firstToken === undefined ? undefined : Math.round(end - firstToken),
+        firstTokenMs: firstToken === undefined ? undefined : Math.round(firstToken - started),
+        contextTokens: turn.usage.promptTokens,
+      },
+    };
   }
   return turn;
 }

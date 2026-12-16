@@ -60,8 +60,8 @@ Events `open-extension-sidebar` / `toggle-extension-sidebar` / `close-extension-
 | Inline generation: `window.__grafanaAssistantInlineFactory__(origin, config)` → `{ sendPrompt({ prompt, systemPrompt, tools, agentName, agentId, onStart, onDelta, onComplete, onError }), cancel() }`, plus `__grafanaAssistantInlineInitializer__`. Used by `useInlineAssistant`, `AITextArea`, `AITextInput` | ✅ registered at preload |
 | Exposed component `grafana-assistant-app/standalone-prompt/v1` (dashboard landing prompt: `onSubmit(prompt, contextItems)`, `placeholder`, `mode`, `hideModeSelector`, `hostContextItems`, `onHostContextItemRemove`, `renderHostActions`, `focusRequest`) | ✅ |
 | Exposed component `grafana-assistant-app/grot-topic/v1` | 🟡 says grots aren't available (Grafana Cloud only) |
-| Assistant preview dashboards: user storage `grafana-assistant-app`, base64 key, loaded by core `loadAssistantPreviewDashboard` | ✅ preview before saving |
-| Dashboard Mutation API calls from `callerPluginId === 'grafana-assistant-app'` (core records them as assistant edits, `withAssistantWrite`) | ✅ live editing of the open dashboard; commands become tools from `getAvailableCommands()` + `getPayloadSchema()` |
+| Assistant preview dashboards: user storage `grafana-assistant-app`, base64 key, loaded by core `loadAssistantPreviewDashboard` | 🟡 only used when the Dashboard Mutation API is unavailable (the preview page has no Save) |
+| Dashboard Mutation API calls from `callerPluginId === 'grafana-assistant-app'` (core records them as assistant edits, `withAssistantWrite`) | ✅ `create_dashboard`/`edit_dashboard` apply classic dashboard JSON (converted to v2) with `APPLY_SPEC`, unsaved; `get_current` reads it with `GET_SPEC`. See `docs/compatibility.md` |
 
 ## Settings our replacement adds
 
@@ -69,8 +69,9 @@ Events `open-extension-sidebar` / `toggle-extension-sidebar` / `close-extension-
 |---|---|---|
 | Provider URL + API key (any OpenAI-compatible API; key stored encrypted, never sent to browsers) | plugin Configuration page | admins |
 | Models users can pick (ID, label, supports reasoning), default model, default reasoning effort | plugin Configuration page | admins |
-| Organization rules (added to every conversation) | Configuration page, or the chat's settings view | admins |
-| Personal rules | chat's settings view (Grafana user storage) | each user |
+| Organization rules: a list, each can be turned off (added to every conversation) | Configuration page, or the chat's settings view | admins |
+| Which models accept images (enables `look_at_dashboard`, screenshots taken in the browser) | Configuration page | admins |
+| Personal rules: a list, each can be turned off | chat's settings view (Grafana user storage) | each user |
 | Model, mode and reasoning effort (off / low / medium / high) per conversation | composer | each user |
 
 ## Backend resource API (`/api/plugins/grafana-assistant-app/resources/...`)

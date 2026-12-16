@@ -1,5 +1,66 @@
 # Changelog
 
+## 1.4.0
+
+- **Symmetric tools:**
+  - `get_current` returns what is open, including unsaved changes.
+  - Dashboards, alert rules, contact points and silences each have `open_`, `create_` and `edit_` tools. There are also `open_explore` and `open_notification_policies`.
+  - `create_`/`edit_` put the change in Grafana's own editor, unsaved, and the user saves.
+- **The assistant never saves anything.** The Grafana LLM app's tools that write are not offered. The old Dashboard Mutation command tools (`dashboard_commands`, `dashboard_execute`) are replaced by `create_dashboard`/`edit_dashboard`: classic dashboard JSON, or JSON Patch for small changes.
+- **Edits that keep what you didn't change:**
+  - `edit_alert_rule` merges labels and annotations.
+  - `edit_contact_point` merges integration changes by index.
+  - `edit_silence` changes only the given fields.
+- **"Attach what's on screen" button** in the composer: adds a snapshot of what's open to each message.
+- **Navigation waits** until Grafana is really on the new page (it may be asking about unsaved changes), so a tool never edits the wrong thing.
+- **Compatibility:** tested on Grafana 13.2, 13.3 and 13.4 with `dev/compat-test.sh`. See `docs/compatibility.md` for how each tool works and what to check when Grafana is upgraded.
+
+## 1.3.1
+
+- **Dashboard editing found the right commands:**
+  - The list of live-editing commands is now read when needed, not when the message is sent. From a page without a dashboard it used to show only `RENDER_PLAN`, and the model ended up guessing command names.
+  - `dashboard_commands` without arguments lists every available command with what it does. `new_dashboard` and `open_dashboard` wait for the dashboard and report its commands.
+  - Planning-preview commands (`RENDER_PLAN`, `END_PLANNING`, `GET_PLAN`) are hidden.
+  - Guidance points to `UPDATE_DASHBOARD_SETTINGS` (title, time range) and `GET_SPEC`/`APPLY_SPEC`.
+  - Building a 5-panel dashboard went from 60 tool calls to 17.
+- **Tool call limit:** raised from 25 to 50.
+  - At the limit, the assistant answers once more without tools: what's done and what's left. A **Continue** button picks it up.
+  - The conversation history stays valid (previously it could end with tool calls that had no results).
+  - Repeating the exact same call three times in one answer adds a note to change approach.
+- **The conversation stays visible:** when a tool navigates away from the full-page chat, the side chat opens on the new page.
+- **Prompt tips:** for testing SQL with Grafana macros (`$__interval`, `$__timeGroupAlias`), and to set a time range that shows the data.
+
+## 1.3.0
+
+- **The user saves, as when editing by hand:** the assistant no longer saves dashboards.
+  - It edits the open dashboard live, opening another dashboard first when needed. The user saves with Grafana's Save button.
+  - New dashboards are built live on an unsaved new dashboard (`new_dashboard`).
+  - The Grafana tool that saves dashboards (`update_dashboard`) isn't offered to the model, and save commands of the Dashboard Mutation API are refused.
+- **Alert rule drafts:** `draft_alert_rule` opens Grafana's new alert rule form filled in (query, condition, folder, labels, contact point). The user reviews it and saves. Rules are saved directly only when the user explicitly asks.
+- **Auto-compaction:** when a conversation passes 80% of the usable context, the older messages are summarized by the model (goals, decisions, numbers, IDs, working queries, what was changed), and the model continues from the summary plus the recent messages.
+  - The chat keeps the full history, with a divider showing where the summary starts.
+  - The context meter has a "Compact now" button.
+
+## 1.2.0
+
+- **Context size:** pick how large a context to use, per model. The choice is remembered.
+  - When a conversation outgrows it, older tool results are shortened first, then the oldest messages are left out.
+  - Sizes too small for the instructions and tool definitions are disabled.
+- **Context meter** next to the send button. It shows how full the context is, and what fills it: instructions, organization rules, your rules, tool definitions, page context, conversation, tool results, screenshots.
+  - The figures are estimates, corrected using the token counts the provider reports.
+- **Per-model context settings for admins:** a context window (empty means read from the provider's model list) and a default context size.
+- **Speed:** each answer shows tokens per second next to tokens and cost. Hovering shows input and output tokens (with reasoning), generation time, time to first token, the context used, and any trimming.
+
+## 1.1.0
+
+- **Multiple rules:** personal and organization rules are now lists. You can add, edit, delete, or turn off each rule. The earlier single block of text becomes one rule per line.
+- **Looking at the screen:** a new tool, `look_at_dashboard`, screenshots the open dashboard, one panel, or the current page in the user's browser, so the model can see how things actually look. No image renderer is needed.
+  - It's offered only for models marked **Images** in the configuration.
+  - Screenshots go to the model for that answer only and aren't saved in the conversation history.
+- **Fixes:**
+  - A stray "0" appeared above user messages that had no context.
+  - Prompts now use the user's Grafana timezone (or the browser's) instead of a fixed one.
+
 ## 1.0.0
 
 First public release: a Grafana Assistant replacement under the official plugin ID that uses your own model provider (BYOK). It includes:

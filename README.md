@@ -18,14 +18,23 @@ What's implemented, and what only exists in Grafana Cloud, is listed in [`docs/c
 
 **Chat**
 - Side chat and full page.
-- Shows the model's thinking, each tool step, and token usage and cost per answer.
+- Shows the model's thinking, each tool step, and per answer the tokens, speed (tokens per second) and cost.
 - Conversation history.
 
 **Grafana tools** (via the [Grafana LLM app](https://grafana.com/grafana/plugins/grafana-llm-app/)'s MCP server)
 - Search dashboards, query data sources, read alerts, create and edit dashboards.
 - Tools for data sources you don't have are left out.
 
+**Tools:** `get_current`, and `open_`/`create_`/`edit_` for dashboards, alert rules, contact points and silences. How they work, and what to check when Grafana is upgraded, is in [`docs/compatibility.md`](docs/compatibility.md).
+
+**Saving is left to the user**, as when editing by hand:
+- The assistant edits dashboards live and builds new ones on an unsaved new dashboard; the user saves with Grafana's Save button.
+- New alert rules open filled in, in Grafana's alert rule form.
+
+**Long conversations** are summarized automatically when they approach the context size, and the chat keeps the full history.
+
 **In-browser tools**
+- Look at the screen: a screenshot of the open dashboard, one panel, or the page, taken in the browser. This needs a model that accepts images, marked **Images** in the configuration. Screenshots are never stored.
 - Navigate Grafana.
 - Open dashboards it builds.
 - Edit the open dashboard live without saving.
@@ -34,18 +43,19 @@ What's implemented, and what only exists in Grafana Cloud, is listed in [`docs/c
 
 **Choices for users**
 - Pick a model, a mode (assistant, dashboarding, investigation), and reasoning effort (off, low, medium, high).
-- Keep personal rules.
+- Pick a context size. A context meter shows what fills the context (instructions, rules, tools, conversation, tool results); long conversations are trimmed to fit.
+- Keep a list of personal rules, each of which can be turned off.
 
 **Admin controls**
 - Provider URL and key. The key is stored encrypted and never sent to browsers.
-- The models users can pick.
+- The models users can pick: which of them accept reasoning effort and images, their context window (read from the provider if empty), and the default context size.
 - Default model and reasoning effort.
-- Organization rules added to every conversation, e.g. what your data means.
+- A list of organization rules added to every conversation, e.g. what your data means.
 
 **Language**
 - Replies in the language of the user's message.
 
-## Install (Grafana 12+; developed against 13.4)
+## Install (Grafana 13.2+)
 
 ```sh
 GF_PLUGINS_PREINSTALL_SYNC=grafana-assistant-app@<version>@https://github.com/hamamasmart/grafana-assistant-byok/releases/download/v<version>/grafana-assistant-app-<version>.zip,grafana-llm-app@<version>@<zip URL>
@@ -89,8 +99,13 @@ See [`dev/README.md`](dev/README.md): a local Grafana with the plugin mounted, a
 - `src/sdk/`: the Assistant contract (context items, extension manifests, inline generation, exposed components).
 - `src/components/`: the UI.
 
+**Grafana compatibility checks** (before a release, and whenever Grafana is upgraded):
+- `dev/compat-test.sh [version …]` runs every tool against each supported Grafana version in Docker.
+- `dev/check-dashboard-conversion.sh <url> <user:pass>` checks the dashboard converter against Grafana's own conversion.
+- See [`docs/compatibility.md`](docs/compatibility.md) for what to fix when a check fails.
+
 **Release**
-1. Bump `version` in `package.json`.
+1. Run the compatibility checks, then bump `version` in `package.json`.
 2. Push a tag `v<version>`.
 3. The workflow builds the frontend and backends for every platform, and publishes the zip and its checksum.
 

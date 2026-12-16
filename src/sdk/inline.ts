@@ -41,7 +41,11 @@ function toClientTool(t: SdkTool): ClientTool {
   return {
     definition: {
       type: 'function',
-      function: { name: t.name, description: t.description, parameters: t.inputSchema ?? { type: 'object', properties: {} } },
+      function: {
+        name: t.name,
+        description: t.description,
+        parameters: t.inputSchema ?? { type: 'object', properties: {} },
+      },
     },
     run: async (args, signal): Promise<ToolResult> => {
       try {
@@ -87,13 +91,16 @@ export function createInlineAssistant(_origin: string): InlineAssistant {
                 signal
               ),
             callTool: async (name, args, signal) =>
-              tools.find((t) => t.definition.function.name === name)?.run(args, signal) ?? { text: `Unknown tool ${name}`, isError: true },
+              tools.find((t) => t.definition.function.name === name)?.run(args, signal) ?? {
+                text: `Unknown tool ${name}`,
+                isError: true,
+              },
           },
           () => {},
           current.signal
         );
         const last = [...result.added].reverse().find((m) => m.role === 'assistant' && m.content);
-        options.onComplete?.(last && 'content' in last ? last.content : emitted);
+        options.onComplete?.(last && typeof last.content === 'string' ? last.content : emitted);
       } catch (e) {
         if (!current.signal.aborted) {
           options.onError?.(e instanceof Error ? e : new Error(String(e)));

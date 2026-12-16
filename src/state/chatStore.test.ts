@@ -157,6 +157,33 @@ describe('ChatStore', () => {
     expect(storage.getItem('grafana-assistant-active-chat-id')).toBeNull();
   });
 
+  it('compacts older messages before sending: the model gets the summary, the history keeps everything', async () => {
+    const { env, seen } = fakeEnv();
+    await store.send('first', env);
+    await store.send('second', env);
+    const compact = jest.fn(async (c: { messages: ChatMessage[] }) => ({ summary: '- asked first', upTo: 2, at: 1, tokensBefore: 10 }));
+    await store.send('third', { ...env, compact } as never);
+    expect(compact).toHaveBeenCalledTimes(1);
+    const sent = seen[2];
+    expect(sent[0]).toMatchObject({ role: 'user', content: expect.stringContaining('- asked first') });
+    expect(sent.map((m) => m.content)).toEqual([expect.stringContaining('- asked first'), 'second', 'answer 2', 'third']);
+    const current = store.getState().current;
+    expect(current.messages).toHaveLength(6);
+    expect(current.compaction?.upTo).toBe(2);
+    expect(current.exchanges[2].steps[0]).toMatchObject({ kind: 'tool', name: 'compact_conversation', status: 'done' });
+  });
+
+  it('compacts on request ("Compact now")', async () => {
+    const { env } = fakeEnv();
+    await store.send('first', env);
+    await store.send('second', env);
+    const compact = jest.fn(async () => ({ summary: 's', upTo: 2, at: 1, tokensBefore: 10 }));
+    expect(await store.compactNow({ ...env, compact } as never)).toBe(true);
+    expect(compact).toHaveBeenCalledWith(expect.anything(), { force: true }, expect.anything());
+    expect(store.getState().current.compaction?.summary).toBe('s');
+    expect(store.getState().live).toBeNull();
+  });
+
   it('starts a new chat and selects or deletes saved ones', async () => {
     const { env } = fakeEnv();
     await store.send('one', env);

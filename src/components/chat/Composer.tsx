@@ -41,12 +41,28 @@ interface Props {
   focusRequest?: number;
   /** Extra controls next to the pickers (e.g. host actions of the standalone prompt). */
   extraActions?: React.ReactNode;
+  /** Shown next to the send button (context meter). */
+  status?: React.ReactNode;
   footnote?: boolean;
 }
 
 const MAX_HEIGHT = 220;
 
-function Picker({ icon, options, value, onChange, label, disabled }: { icon: IconName; options: Option[]; value?: string; onChange: (v: string) => void; label: string; disabled?: boolean }) {
+function Picker({
+  icon,
+  options,
+  value,
+  onChange,
+  label,
+  disabled,
+}: {
+  icon: IconName;
+  options: Option[];
+  value?: string;
+  onChange: (v: string) => void;
+  label: string;
+  disabled?: boolean;
+}) {
   const styles = useStyles2(getStyles);
   const current = options.find((o) => o.value === value) ?? options[0];
   if (!current) {
@@ -67,7 +83,14 @@ function Picker({ icon, options, value, onChange, label, disabled }: { icon: Ico
   );
   return (
     <Dropdown overlay={menu} placement="top-start">
-      <button type="button" className={styles.picker} aria-label={label} title={label} disabled={disabled} onClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        className={styles.picker}
+        aria-label={label}
+        title={label}
+        disabled={disabled}
+        onClick={(e) => e.stopPropagation()}
+      >
         <Icon name={icon} size="sm" />
         <span className={styles.pickerText}>{current.label}</span>
         <Icon name="angle-down" size="sm" />
@@ -105,11 +128,17 @@ export function Composer(props: Props) {
           <div className={styles.chips}>
             {props.chips.map((c) => (
               <span key={c.id} className={styles.chip} title={c.title ?? c.label}>
-                {c.img ? <img src={c.img} alt="" className={styles.chipImg} /> : <Icon name={(c.icon as IconName) ?? 'link'} size="sm" />}
+                {c.img ? (
+                  <img src={c.img} alt="" className={styles.chipImg} />
+                ) : (
+                  <Icon name={(c.icon as IconName) ?? 'link'} size="sm" />
+                )}
                 <span className={styles.chipText} dir="auto">
                   {c.label}
                 </span>
-                {c.onRemove && <IconButton name="times" size="sm" aria-label={`Remove ${c.label}`} onClick={c.onRemove} />}
+                {c.onRemove && (
+                  <IconButton name="times" size="sm" aria-label={`Remove ${c.label}`} onClick={c.onRemove} />
+                )}
               </span>
             ))}
           </div>
@@ -120,7 +149,11 @@ export function Composer(props: Props) {
           rows={1}
           className={styles.textarea}
           value={value}
-          placeholder={disabled ? 'The assistant is not available' : (props.placeholder ?? 'Ask anything about your dashboards and data…')}
+          placeholder={
+            disabled
+              ? 'The assistant is not available'
+              : (props.placeholder ?? 'Ask anything about your dashboards and data…')
+          }
           disabled={disabled}
           onChange={(e) => props.onChange(e.currentTarget.value)}
           onKeyDown={(e) => {
@@ -136,18 +169,46 @@ export function Composer(props: Props) {
         <div className={styles.toolbar}>
           <div className={styles.pickers}>
             {props.modes && props.modes.length > 1 && props.onModeChange && (
-              <Picker icon="layer-group" label="Mode" options={props.modes} value={props.mode} onChange={props.onModeChange} disabled={busy} />
+              <Picker
+                icon="layer-group"
+                label="Mode"
+                options={props.modes}
+                value={props.mode}
+                onChange={props.onModeChange}
+                disabled={busy}
+              />
             )}
             {props.models && props.models.length > 0 && props.onModelChange && (
-              <Picker icon="ai" label="Model" options={props.models} value={props.model} onChange={props.onModelChange} disabled={busy} />
+              <Picker
+                icon="ai"
+                label="Model"
+                options={props.models}
+                value={props.model}
+                onChange={props.onModelChange}
+                disabled={busy}
+              />
             )}
             {props.efforts && props.efforts.length > 0 && props.onEffortChange && (
-              <Picker icon="brain" label="Reasoning effort" options={props.efforts} value={props.effort} onChange={props.onEffortChange} disabled={busy} />
+              <Picker
+                icon="brain"
+                label="Reasoning effort"
+                options={props.efforts}
+                value={props.effort}
+                onChange={props.onEffortChange}
+                disabled={busy}
+              />
             )}
             {props.extraActions}
           </div>
+          {props.status}
           {busy && props.onStop ? (
-            <button type="button" className={cx(styles.send, styles.stop)} onClick={props.onStop} aria-label="Stop" title="Stop">
+            <button
+              type="button"
+              className={cx(styles.send, styles.stop)}
+              onClick={props.onStop}
+              aria-label="Stop"
+              title="Stop"
+            >
               <Icon name="square-shape" size="sm" />
             </button>
           ) : (
@@ -165,7 +226,9 @@ export function Composer(props: Props) {
           )}
         </div>
       </div>
-      {props.footnote !== false && <div className={styles.footnote}>AI can make mistakes. Check important numbers in the dashboards.</div>}
+      {props.footnote !== false && (
+        <div className={styles.footnote}>AI can make mistakes. Check important numbers in the dashboards.</div>
+      )}
     </div>
   );
 }
@@ -218,7 +281,15 @@ const getStyles = (theme: GrafanaTheme2) => ({
     '&::placeholder': { color: theme.colors.text.disabled },
   }),
   toolbar: css({ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: theme.spacing(1) }),
-  pickers: css({ display: 'flex', alignItems: 'center', gap: theme.spacing(0.25), minWidth: 0, flexWrap: 'nowrap', overflow: 'hidden' }),
+  pickers: css({
+    display: 'flex',
+    flex: 1,
+    alignItems: 'center',
+    gap: theme.spacing(0.25),
+    minWidth: 0,
+    flexWrap: 'nowrap',
+    overflow: 'hidden',
+  }),
   picker: css({
     display: 'inline-flex',
     alignItems: 'center',
@@ -252,8 +323,16 @@ const getStyles = (theme: GrafanaTheme2) => ({
     cursor: 'pointer',
     transition: 'transform 0.1s',
     '&:hover:not(:disabled)': { transform: 'scale(1.05)' },
-    '&:disabled': { background: theme.colors.action.disabledBackground, color: theme.colors.action.disabledText, cursor: 'not-allowed' },
+    '&:disabled': {
+      background: theme.colors.action.disabledBackground,
+      color: theme.colors.action.disabledText,
+      cursor: 'not-allowed',
+    },
   }),
   stop: css({ background: theme.colors.text.primary, color: theme.colors.background.primary }),
-  footnote: css({ fontSize: theme.typography.bodySmall.fontSize, color: theme.colors.text.disabled, textAlign: 'center' }),
+  footnote: css({
+    fontSize: theme.typography.bodySmall.fontSize,
+    color: theme.colors.text.disabled,
+    textAlign: 'center',
+  }),
 });

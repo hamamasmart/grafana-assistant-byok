@@ -2,6 +2,8 @@
 // everything else is built here. Keep it about how to work, not about specific
 // table/column names: the model must discover those with tools.
 
+import { Rule, rulesForPrompt } from './rules';
+
 export type BuiltInMode = 'assistant' | 'dashboarding' | 'investigation';
 
 export interface ModeContribution {
@@ -25,7 +27,7 @@ export interface PromptContext {
   timezone: string;
   mode: string;
   /** The user's own rules. */
-  userRules?: string;
+  userRules?: Rule[];
   /** Modes contributed by other plugins (extension manifests). */
   contributedModes?: ModeContribution[];
   /** Skill attached to this conversation, if any. */
@@ -34,12 +36,14 @@ export interface PromptContext {
   context?: string[];
   /** Capabilities available right now. */
   canEditOpenDashboard?: boolean;
+  /** The model can look at the screen (look_at_dashboard). */
+  canSee?: boolean;
 }
 
 const MODES: Record<BuiltInMode, string> = {
   assistant: 'General help with Grafana, dashboards, alerts and the data behind them.',
   dashboarding:
-    'Building and changing dashboards. If a dashboard is open and dashboard_execute is available, edit it live (the user sees changes immediately and decides whether to save). Otherwise create the dashboard with update_dashboard, then open it with open_dashboard. Validate every panel query with a query tool first.',
+    'Building and changing dashboards with create_dashboard / edit_dashboard (classic dashboard JSON, unsaved; get_current reads the open one). The user reviews and saves. Validate every panel query with a query tool first.',
   investigation:
     'Investigating a problem: form hypotheses, check them with data step by step, and end with a short findings summary (what happened, evidence, likely cause, next steps).',
 };
@@ -61,33 +65,54 @@ Always reply in the language of the user's latest message (an English question g
 
 ## Data
 - Find data sources with list_datasources. Learn how existing dashboards query them with get_dashboard_panel_queries.
+- When testing panel SQL with query_sql, Grafana macros mostly work ($__timeFilter, $__timeGroup(col, '1h')), but $__interval doesn't (use a fixed interval when testing), and $__timeGroupAlias already adds AS "time" (don't alias it again). Keep $__interval in the panel query itself.
 - Discover the schema before writing queries: for SQL data sources use list_sql_tables and describe_sql_table; for Prometheus/Loki list metrics and labels. Never guess table, column, metric or label names or values; look them up.
 - Run every query before you put it in a panel or report numbers from it. In SQL panel queries use Grafana macros ($__timeFilter(column), $__timeGroupAlias(column, $__interval)).
 
 ## Working in Grafana
 - Look things up with tools instead of answering from memory: search_dashboards, get_dashboard_summary, get_dashboard_panel_queries, list_datasources.
 - Tools run with the user's own Grafana permissions. If a tool is refused, say which permission is missing; don't work around it.
-- When you create or change something the user should see (a dashboard, a panel, an alert), open it for them with open_dashboard / navigate_to at the end, and say what you did.
-- Before changes that are hard to undo (deleting, overwriting, changing alert rules or data sources) describe the change and ask for confirmation first. Creating a new dashboard, or live edits the user can review before saving, don't need confirmation.
-- When editing an existing dashboard with update_dashboard, fetch it first and keep everything you weren't asked to change.
-- Link dashboards as Markdown links to /d/<uid>.
+- When you create or change something the user should see, make sure it is open in front of them at the end, and say what you did.
+- When editing an existing dashboard, read it first and keep everything you weren't asked to change.
+
+## Changing things: the user saves, like when they edit by hand
+You have no tools that save. For each kind of thing there are open_, create_ and edit_ tools that put the change in Grafana's own editor, unsaved; the user reviews it and clicks Save. Say so when you're done.
+- get_current: what is open right now, including unsaved changes (dashboard JSON, form values). Read it before editing what is open.
+- Dashboards: open_dashboard, create_dashboard (classic dashboard JSON, built in one go, with a time range that shows the data), edit_dashboard (small changes as JSON Patch operations, big ones as the whole JSON).
+- Alert rules: open_alert_rule, create_alert_rule, edit_alert_rule (read the rule first).
+- Contact points: open_contact_point, create_contact_point, edit_contact_point. Silences: open_silence, create_silence, edit_silence.
+- open_explore shows a query in Explore; open_notification_policies opens the policies page (the user edits them).
+- Anything else (folders, annotations, data sources, notification policies): tell the user where and how to do it.
+
+## Working efficiently
+- You have a limited number of tool calls per answer. Plan first, combine work (one query that answers several things, one APPLY_SPEC for many dashboard changes), and look at the screen once at the end rather than after every change.
+- If a tool keeps failing or returns the same thing, change approach or explain the problem instead of retrying.
 
 ## Answering
 - Be concise. Use Markdown: short lists, tables for numbers, code blocks for SQL.
 - If the data can't answer the question, say so plainly instead of guessing.`);
+  if (ctx.canSee) {
+    parts.push(
+      'You can see the screen with look_at_dashboard. After you create or change a dashboard or panel, look at it; fix problems such as "No data", wrong units or unreadable legends before you finish. Use it when the user asks about what is on screen or how something looks.'
+    );
+  }
   if (ctx.canEditOpenDashboard) {
-    parts.push('A dashboard is open and you can edit it live with dashboard_commands / dashboard_execute.');
+    parts.push('A dashboard is open; read it with get_current and change it with edit_dashboard.');
   }
   if (ctx.contributedModes?.length) {
     parts.push(
-      '## Other modes (from plugins)\n' + ctx.contributedModes.map((m) => `- ${m.label} (${m.modeId}): ${m.description} Use when: ${m.whenToUse}`).join('\n')
+      '## Other modes (from plugins)\n' +
+        ctx.contributedModes
+          .map((m) => `- ${m.label} (${m.modeId}): ${m.description} Use when: ${m.whenToUse}`)
+          .join('\n')
     );
   }
   if (ctx.skill) {
     parts.push(`## Skill: ${ctx.skill.title}\n${ctx.skill.description}\n\n${ctx.skill.content}`);
   }
-  if (ctx.userRules?.trim()) {
-    parts.push(`## The user's own rules (follow them unless they conflict with the organization rules)\n${ctx.userRules.trim()}`);
+  const userRules = rulesForPrompt(ctx.userRules ?? []);
+  if (userRules) {
+    parts.push(`## The user's own rules (follow them unless they conflict with the organization rules)\n${userRules}`);
   }
   if (ctx.context?.length) {
     parts.push('## Context attached by the user or the page\n' + ctx.context.join('\n\n'));
