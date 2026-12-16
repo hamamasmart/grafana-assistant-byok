@@ -18,7 +18,7 @@ What's implemented, and what only exists in Grafana Cloud, is listed in [`docs/c
 
 **Chat**
 - Side chat and full page.
-- Shows the model's thinking, each tool step, and token usage and cost per answer.
+- Shows the model's thinking, each tool step, and per answer the tokens, speed (tokens per second) and cost.
 - Conversation history.
 
 **Grafana tools** (via the [Grafana LLM app](https://grafana.com/grafana/plugins/grafana-llm-app/)'s MCP server)
@@ -35,11 +35,12 @@ What's implemented, and what only exists in Grafana Cloud, is listed in [`docs/c
 
 **Choices for users**
 - Pick a model, a mode (assistant, dashboarding, investigation), and reasoning effort (off, low, medium, high).
+- Pick a context size. A context meter shows what fills the context (instructions, rules, tools, conversation, tool results); long conversations are trimmed to fit.
 - Keep a list of personal rules, each of which can be turned off.
 
 **Admin controls**
 - Provider URL and key. The key is stored encrypted and never sent to browsers.
-- The models users can pick, and which of them accept reasoning effort and images.
+- The models users can pick: which of them accept reasoning effort and images, their context window (read from the provider if empty), and the default context size.
 - Default model and reasoning effort.
 - A list of organization rules added to every conversation, e.g. what your data means.
 

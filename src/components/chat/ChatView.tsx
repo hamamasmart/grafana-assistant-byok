@@ -9,6 +9,7 @@ import { chipOf } from '../../sdk/contextItems';
 import type { OpenRequest } from '../../state/chatStore';
 import { testIds } from '../testIds';
 import { Chip, Composer, Option } from './Composer';
+import { ContextMeter } from './ContextMeter';
 import { HistoryList } from './HistoryList';
 import { ExchangeView } from './Messages';
 import { SettingsPanel } from './SettingsPanel';
@@ -231,6 +232,7 @@ export function ChatView({ variant, request, presentation }: Props) {
       efforts={efforts}
       effort={state.effort}
       onEffortChange={a.setEffort}
+      status={a.contextInfo && <ContextMeter info={a.contextInfo} onSizeChange={a.setContextSize} disabled={busy} />}
       placeholder={editing ? 'Edit your message…' : undefined}
       autoFocus={sidebar}
       focusRequest={state.focusTick}

@@ -114,18 +114,38 @@ export function breakdown(input: BreakdownInput): ContextPart[] {
   }
   const userMessages = input.messages.filter((m) => m.role === 'user' && typeof m.content === 'string').length;
   const parts: ContextPart[] = [
-    { key: 'instructions', label: 'Instructions', tokens: estimateTokens(input.instructions), detail: 'How the assistant works, mode, skill' },
+    {
+      key: 'instructions',
+      label: 'Instructions',
+      tokens: estimateTokens(input.instructions),
+      detail: 'How the assistant works, mode, skill',
+    },
     { key: 'orgRules', label: 'Organization rules', tokens: estimateTokens(input.orgRules) },
     { key: 'userRules', label: 'Your rules', tokens: estimateTokens(input.userRules) },
-    { key: 'tools', label: 'Tool definitions', tokens: estimateTokens(input.tools), detail: `${input.tools.length} tools` },
+    {
+      key: 'tools',
+      label: 'Tool definitions',
+      tokens: estimateTokens(input.tools),
+      detail: `${input.tools.length} tools`,
+    },
     {
       key: 'pageContext',
       label: 'Page context',
       tokens: estimateTokens(input.pageContext.join('\n\n')) + contextInMessages,
       detail: 'Dashboard/panel and attached items, now and in earlier messages',
     },
-    { key: 'conversation', label: 'Conversation', tokens: conversation, detail: `${userMessages} messages from you, with answers` },
-    { key: 'toolResults', label: 'Tool results', tokens: toolResults, detail: `${toolCalls} tool calls (queries, dashboards…)` },
+    {
+      key: 'conversation',
+      label: 'Conversation',
+      tokens: conversation,
+      detail: `${userMessages} ${userMessages === 1 ? 'message' : 'messages'} from you, with answers`,
+    },
+    {
+      key: 'toolResults',
+      label: 'Tool results',
+      tokens: toolResults,
+      detail: `${toolCalls} tool calls (queries, dashboards…)`,
+    },
     { key: 'images', label: 'Screenshots', tokens: images },
   ];
   return parts.filter((p) => p.tokens > 0 || p.key === 'conversation');
@@ -146,7 +166,10 @@ export interface FitResult {
 
 const SHORT_KEEP = 400;
 const TRIM_NOTE = '\n…[shortened to fit the context window]';
-const DROP_NOTE: ChatMessage = { role: 'user', content: '(Earlier parts of this conversation were left out to fit the context window.)' };
+const DROP_NOTE: ChatMessage = {
+  role: 'user',
+  content: '(Earlier parts of this conversation were left out to fit the context window.)',
+};
 
 function isUserText(m: ChatMessage) {
   return m.role === 'user' && typeof m.content === 'string';
@@ -237,7 +260,11 @@ export function formatTokens(n: number): string {
 
 /** Parses "128k", "1M", "200000" (for admin inputs); NaN if invalid. */
 export function parseTokens(text: string): number {
-  const m = text.trim().toLowerCase().replace(/[_,\s]/g, '').match(/^(\d+(?:\.\d+)?)([km])?$/);
+  const m = text
+    .trim()
+    .toLowerCase()
+    .replace(/[_,\s]/g, '')
+    .match(/^(\d+(?:\.\d+)?)([km])?$/);
   if (!m) {
     return NaN;
   }
@@ -249,6 +276,15 @@ const SIZES = [8000, 16000, 32000, 64000, 128000, 256000, 512000, 1_000_000, 2_0
 
 /** Context sizes a user can pick for a model with this window. */
 export function contextOptions(contextLength: number): number[] {
-  const opts = SIZES.filter((s) => s < contextLength * 0.97);
+  const opts = SIZES.filter((s) => s < contextLength * 0.9);
   return [...opts, contextLength];
+}
+
+/** Parts every request carries, whatever the conversation. */
+export const FIXED_PARTS: Array<ContextPart['key']> = ['instructions', 'orgRules', 'userRules', 'tools', 'pageContext'];
+
+/** The smallest useful context size: the fixed parts, room for the answer, and a little conversation. */
+export function minimumContextSize(parts: ContextPart[]): number {
+  const fixed = parts.filter((p) => FIXED_PARTS.includes(p.key)).reduce((n, p) => n + p.tokens, 0);
+  return fixed + 2000 + 4000;
 }

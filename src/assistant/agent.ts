@@ -70,7 +70,10 @@ function addUsage(a: Usage, b?: Usage): Usage {
     completionTokens: a.completionTokens + b.completionTokens,
     reasoningTokens: (a.reasoningTokens ?? 0) + (b.reasoningTokens ?? 0),
     cost: a.cost === undefined && b.cost === undefined ? undefined : (a.cost ?? 0) + (b.cost ?? 0),
-    generationMs: a.generationMs === undefined && b.generationMs === undefined ? undefined : (a.generationMs ?? 0) + (b.generationMs ?? 0),
+    generationMs:
+      a.generationMs === undefined && b.generationMs === undefined
+        ? undefined
+        : (a.generationMs ?? 0) + (b.generationMs ?? 0),
     firstTokenMs: a.firstTokenMs ?? b.firstTokenMs,
     // The last request shows how full the context ended up.
     contextTokens: b.contextTokens ?? a.contextTokens,

@@ -97,10 +97,38 @@ function formatUsage(exchange: Exchange, modelLabel?: string): string | null {
   const parts = [
     modelLabel,
     tokens ? `${tokens.toLocaleString()} tokens` : undefined,
-    u.generationMs && u.completionTokens ? `${Math.round(u.completionTokens / (u.generationMs / 1000))} tok/s` : undefined,
+    u.generationMs && u.completionTokens
+      ? `${Math.round(u.completionTokens / (u.generationMs / 1000))} tok/s`
+      : undefined,
     u.cost !== undefined ? `$${u.cost < 0.01 ? u.cost.toFixed(4) : u.cost.toFixed(2)}` : undefined,
   ];
   return parts.filter(Boolean).join(' · ');
+}
+
+const secs = (ms: number) => `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)} s`;
+
+/** The breakdown shown when hovering the usage line. */
+function usageDetails(exchange: Exchange): string {
+  const u = exchange.usage;
+  if (!u) {
+    return '';
+  }
+  const lines = [
+    `Input: ${u.promptTokens.toLocaleString()} tokens (all requests of this answer)`,
+    `Output: ${u.completionTokens.toLocaleString()} tokens${u.reasoningTokens ? `, ${u.reasoningTokens.toLocaleString()} of them reasoning` : ''}`,
+    u.generationMs && u.completionTokens
+      ? `Speed: ${Math.round(u.completionTokens / (u.generationMs / 1000))} tokens/s over ${secs(u.generationMs)} of generation`
+      : '',
+    u.firstTokenMs !== undefined ? `First token after ${secs(u.firstTokenMs)}` : '',
+    u.contextTokens
+      ? `Context: ${u.contextTokens.toLocaleString()} tokens${u.contextSize ? ` of ${u.contextSize.toLocaleString()}` : ''}`
+      : '',
+    u.dropped || u.shortened
+      ? `Fitted to the context size: ${[u.dropped ? `${u.dropped} earlier messages left out` : '', u.shortened ? `${u.shortened} tool results shortened` : ''].filter(Boolean).join(', ')}`
+      : '',
+    u.cost !== undefined ? `Cost: $${u.cost.toFixed(5)}` : '',
+  ];
+  return lines.filter(Boolean).join('\n');
 }
 
 interface Props {
@@ -183,7 +211,7 @@ export function ExchangeView({ exchange, live, isLast, busy, onRetry, onEdit, mo
             {answer && <CopyButton text={answer} />}
             {isLast && <IconButton name="sync" size="sm" tooltip="Regenerate" disabled={busy} onClick={onRetry} />}
             {usage && (
-              <Tooltip content="Model, tokens and cost of this answer">
+              <Tooltip content={<div style={{ whiteSpace: 'pre-line' }}>{usageDetails(exchange)}</div>}>
                 <span className={styles.usage}>{usage}</span>
               </Tooltip>
             )}

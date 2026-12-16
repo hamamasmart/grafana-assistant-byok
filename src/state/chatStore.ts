@@ -6,7 +6,14 @@ import { useSyncExternalStore } from 'react';
 import { ACTIVE_CHAT_ID_KEY } from '../constants';
 import { ChatMessage, Step, runAgent, AgentDeps } from '../assistant/agent';
 import { PageContext, contextForPrompt } from '../assistant/context';
-import { Conversation, deleteConversation, loadConversations, newConversation, saveConversation, titleFrom } from '../assistant/storage';
+import {
+  Conversation,
+  deleteConversation,
+  loadConversations,
+  newConversation,
+  saveConversation,
+  titleFrom,
+} from '../assistant/storage';
 import { ChatContextItem, chipOf, formatItem, mergeItems } from '../sdk/contextItems';
 
 /** What callers pass when opening the assistant (SDK openAssistant / sidebar props). */
@@ -49,7 +56,14 @@ export interface ChatState {
 
 export interface SendEnv {
   /** Builds the model/tool transport for this message. */
-  makeDeps: (opts: { model?: string; effort?: string; contextSize?: number; mode: string; skill?: string; context: string[] }) => Promise<AgentDeps>;
+  makeDeps: (opts: {
+    model?: string;
+    effort?: string;
+    contextSize?: number;
+    mode: string;
+    skill?: string;
+    context: string[];
+  }) => Promise<AgentDeps>;
 }
 
 type Listener = () => void;

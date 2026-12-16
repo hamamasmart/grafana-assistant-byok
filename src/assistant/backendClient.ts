@@ -56,6 +56,7 @@ export async function streamCompletion(
   onUpdate: (turn: AssistantTurn) => void,
   signal: AbortSignal
 ): Promise<AssistantTurn> {
+  const started = performance.now();
   const res = await fetch(`${BASE}/chat/completions`, {
     method: 'POST',
     credentials: 'same-origin',
@@ -80,7 +81,6 @@ export async function streamCompletion(
     }
     throw new Error(message);
   }
-  const started = performance.now();
   let firstToken: number | undefined;
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -107,7 +107,10 @@ export async function streamCompletion(
       }
       const before = turn;
       turn = applyChunk(turn, chunk);
-      if (firstToken === undefined && (turn.content !== before.content || turn.reasoning !== before.reasoning || turn.toolCalls !== before.toolCalls)) {
+      if (
+        firstToken === undefined &&
+        (turn.content !== before.content || turn.reasoning !== before.reasoning || turn.toolCalls !== before.toolCalls)
+      ) {
         firstToken = performance.now();
       }
       onUpdate(turn);

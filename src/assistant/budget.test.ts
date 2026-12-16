@@ -1,5 +1,15 @@
 import type { ChatMessage } from './agent';
-import { breakdown, calibrate, contextOptions, estimateTokens, fitMessages, formatTokens, messagesTokens, parseTokens, resetCalibration } from './budget';
+import {
+  breakdown,
+  calibrate,
+  contextOptions,
+  estimateTokens,
+  fitMessages,
+  formatTokens,
+  messagesTokens,
+  parseTokens,
+  resetCalibration,
+} from './budget';
 
 const big = (n: number) => 'x'.repeat(n * 4);
 
@@ -11,18 +21,29 @@ describe('context budget', () => {
     calibrate(1000, 1500);
     expect(estimateTokens(big(100))).toBe(125);
     calibrate(1250, 1500);
-    expect(estimateTokens(big(100))).toBe(135);
+    expect(estimateTokens(big(100))).toBe(138); // converging on the true ratio, 1.5
   });
 
   it('breaks the context down by what fills it', () => {
     const messages: ChatMessage[] = [
       { role: 'user', content: `${big(10)}\n\n[Context]\n${big(50)}` },
-      { role: 'assistant', content: '', tool_calls: [{ id: 'a', type: 'function', function: { name: 'query_sql', arguments: '{}' } }] },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [{ id: 'a', type: 'function', function: { name: 'query_sql', arguments: '{}' } }],
+      },
       { role: 'tool', tool_call_id: 'a', content: big(300) },
       { role: 'assistant', content: big(20) },
     ];
     const parts = Object.fromEntries(
-      breakdown({ instructions: big(800), orgRules: big(40), userRules: '', pageContext: [big(30)], tools: [{ x: big(200) }], messages }).map((p) => [p.key, p.tokens])
+      breakdown({
+        instructions: big(800),
+        orgRules: big(40),
+        userRules: '',
+        pageContext: [big(30)],
+        tools: [{ x: big(200) }],
+        messages,
+      }).map((p) => [p.key, p.tokens])
     );
     expect(parts.instructions).toBe(800);
     expect(parts.orgRules).toBe(40);
@@ -35,7 +56,11 @@ describe('context budget', () => {
   it('fits a conversation: shortens old tool results, then drops old exchanges, keeps the current turn', () => {
     const messages: ChatMessage[] = [
       { role: 'user', content: 'first' },
-      { role: 'assistant', content: '', tool_calls: [{ id: 'a', type: 'function', function: { name: 'q', arguments: '{}' } }] },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [{ id: 'a', type: 'function', function: { name: 'q', arguments: '{}' } }],
+      },
       { role: 'tool', tool_call_id: 'a', content: big(5000) },
       { role: 'assistant', content: 'answer one' },
       { role: 'user', content: 'second ' + big(2000) },
@@ -66,6 +91,7 @@ describe('context budget', () => {
     expect(parseTokens('163,840')).toBe(163840);
     expect(parseTokens('abc')).toBeNaN();
     expect(contextOptions(163840)).toEqual([8000, 16000, 32000, 64000, 128000, 163840]);
+    expect(contextOptions(1_048_576)).toEqual([8000, 16000, 32000, 64000, 128000, 256000, 512000, 1_048_576]);
     expect(contextOptions(128000)).toEqual([8000, 16000, 32000, 64000, 128000]);
   });
 });
