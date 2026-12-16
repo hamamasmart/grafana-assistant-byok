@@ -1,7 +1,7 @@
 import React from 'react';
 import { css, cx } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
-import { Text, Toggletip, useStyles2, useTheme2 } from '@grafana/ui';
+import { Button, Text, Toggletip, useStyles2, useTheme2 } from '@grafana/ui';
 import { formatTokens } from '../../assistant/budget';
 import type { ContextInfo } from './useAssistant';
 
@@ -20,10 +20,12 @@ const COLORS: Record<string, string> = {
 export function ContextMeter({
   info,
   onSizeChange,
+  onCompact,
   disabled,
 }: {
   info: ContextInfo;
   onSizeChange: (size: number) => void;
+  onCompact?: () => void;
   disabled?: boolean;
 }) {
   const styles = useStyles2(getStyles);
@@ -75,6 +77,25 @@ export function ContextMeter({
           will be larger than it.
         </Text>
       )}
+      <div className={styles.compact}>
+        <Text color="secondary" variant="bodySmall">
+          {info.compacted
+            ? `Earlier messages (~${formatTokens(info.compacted.tokensBefore)}) are summarized for the model. `
+            : ''}
+          Above 80% of the context, older messages are summarized automatically.
+        </Text>
+        {onCompact && (
+          <Button
+            size="sm"
+            variant="secondary"
+            icon="compress-arrows"
+            disabled={disabled || !info.canCompact}
+            onClick={onCompact}
+          >
+            Compact now
+          </Button>
+        )}
+      </div>
       {info.lastActual !== undefined && (
         <Text color="secondary" variant="bodySmall">
           The last request used {info.lastActual.toLocaleString()} prompt tokens (reported by the provider).
@@ -178,6 +199,7 @@ const getStyles = (theme: GrafanaTheme2) => ({
   dot: css({ display: 'inline-block', width: 8, height: 8, borderRadius: 2, marginRight: theme.spacing(1) }),
   detail: css({ color: theme.colors.text.secondary }),
   num: css({ textAlign: 'right', fontVariantNumeric: 'tabular-nums', paddingLeft: theme.spacing(2) }),
+  compact: css({ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: theme.spacing(1) }),
   sizes: css({
     display: 'flex',
     flexDirection: 'column',

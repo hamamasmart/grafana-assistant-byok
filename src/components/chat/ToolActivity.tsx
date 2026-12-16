@@ -23,6 +23,7 @@ const LABELS: Record<string, string> = {
   describe_sql_table: 'Described table',
   query_sql: 'Ran SQL query',
   look_at_dashboard: 'Looked at the screen',
+  compact_conversation: 'Summarized earlier messages to save context',
   alerting_rules_read: 'Read alert rules',
   alerting_rules_write: 'Changed alert rules',
   list_alert_groups: 'Read alert groups',

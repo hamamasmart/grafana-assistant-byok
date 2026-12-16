@@ -8,6 +8,14 @@ import { config, getBackendSrv, locationService, usePluginUserStorage } from '@g
 import type { AgentDeps } from '../../assistant/agent';
 import { AssistantConfig, ModelOption, fetchConfig, streamCompletion } from '../../assistant/backendClient';
 import {
+  COMPACT_AT,
+  KEEP_RECENT,
+  SUMMARIZER_PROMPT,
+  compactionCut,
+  modelHistory,
+  transcript,
+} from '../../assistant/compaction';
+import {
   ContextPart,
   breakdown,
   calibrate,
@@ -43,6 +51,10 @@ export interface ContextInfo {
   /** Prompt tokens the provider reported for the last request. */
   lastActual?: number;
   lastTrimmed: boolean;
+  /** The older messages are summarized (auto-compaction). */
+  compacted?: { upTo: number; tokensBefore: number };
+  /** There are older messages that could be summarized. */
+  canCompact: boolean;
 }
 
 export type Health = { state: 'loading' } | { state: 'ok' } | { state: 'error'; message: string };
@@ -136,6 +148,9 @@ export function effectiveContextSize(model: ModelOption | undefined, chosen: num
   return Math.min(chosen ?? model?.defaultContext ?? Math.min(length, 131072), length);
 }
 
+/** Grafana tools the model never gets: saving dashboards is left to the user. */
+const NEVER_OFFERED = new Set(['update_dashboard']);
+
 const RULES_KEY = 'rules';
 const PREFS_KEY = 'preferences';
 
@@ -187,7 +202,7 @@ function computeContextInfo(x: ContextInfoInput): ContextInfo | null {
     userRules: rulesForPrompt(x.userRules),
     pageContext,
     tools: x.toolDefs,
-    messages: x.current.messages,
+    messages: modelHistory(x.current.messages, x.current.compaction),
     draft: x.input,
   });
   const last = [...x.current.exchanges].reverse().find((e) => e.usage?.contextTokens);
@@ -201,6 +216,11 @@ function computeContextInfo(x: ContextInfoInput): ContextInfo | null {
     minSize: minimumContextSize(parts),
     lastActual: last?.usage?.contextTokens,
     lastTrimmed: last?.usage ? (last.usage.dropped ?? 0) + (last.usage.shortened ?? 0) > 0 : false,
+    compacted: x.current.compaction
+      ? { upTo: x.current.compaction.upTo, tokensBefore: x.current.compaction.tokensBefore }
+      : undefined,
+    canCompact:
+      compactionCut(x.current.messages, x.current.compaction?.upTo ?? 0, 0) > (x.current.compaction?.upTo ?? 0),
   };
 }
 
@@ -360,7 +380,9 @@ export function useAssistant(opts: { trackPage: boolean }) {
         userStorage,
         capture: modelInfo?.vision ? capturePage : undefined,
       });
-      const allMcpTools = client ? mcp.convertToolsToOpenAI((await client.listTools()).tools) : [];
+      const rawMcpTools = client ? (await client.listTools()).tools : [];
+      // The assistant never saves dashboards: changes stay unsaved in the UI and the user saves them.
+      const allMcpTools = mcp.convertToolsToOpenAI(rawMcpTools.filter((t) => !NEVER_OFFERED.has(t.name)));
       const mcpTools = filterToolsByAvailability(
         allMcpTools,
         await datasourceTypes(),
@@ -390,6 +412,55 @@ export function useAssistant(opts: { trackPage: boolean }) {
 
   const env: SendEnv = useMemo(
     () => ({
+      compact: async (conversation, { force, next }, signal) => {
+        const model = store.getState().model;
+        const modelInfo = assistantConfig?.models.find((m) => m.id === model);
+        const size = effectiveContextSize(modelInfo, store.getState().contextSize);
+        const budget = size - outputReserve(size);
+        const fixed =
+          estimateTokens(toolDefs) +
+          estimateTokens(rulesForPrompt(assistantConfig?.orgRules ?? [])) +
+          estimateTokens(rulesForPrompt(userRules)) +
+          1500;
+        const history = modelHistory(conversation.messages, conversation.compaction);
+        const total = fixed + messagesTokens(history) + (next ? messagesTokens([next]) : 0);
+        if (!force && total <= COMPACT_AT * budget) {
+          return null;
+        }
+        const from = conversation.compaction?.upTo ?? 0;
+        const cut = compactionCut(conversation.messages, from, Math.max(2000, KEEP_RECENT * budget - fixed));
+        if (cut <= from) {
+          return null;
+        }
+        const input = [
+          conversation.compaction ? `Earlier summary:\n${conversation.compaction.summary}` : '',
+          transcript(conversation.messages.slice(from, cut)),
+        ]
+          .filter(Boolean)
+          .join('\n\n---\n\n');
+        const turn = await streamCompletion(
+          {
+            model,
+            effort: 'none',
+            messages: [
+              { role: 'system', content: SUMMARIZER_PROMPT },
+              { role: 'user', content: input },
+            ],
+          },
+          () => {},
+          signal
+        );
+        const summary = turn.content.trim();
+        if (!summary) {
+          return null;
+        }
+        return {
+          summary,
+          upTo: cut,
+          at: Date.now(),
+          tokensBefore: messagesTokens(conversation.messages.slice(0, cut)),
+        };
+      },
       makeDeps: async ({ model, effort, contextSize, mode, skill, context }): Promise<AgentDeps> => {
         const { clientTools, clientNames, tools, modelInfo } = await buildTools(model);
         const size = effectiveContextSize(modelInfo, contextSize);
@@ -463,7 +534,7 @@ export function useAssistant(opts: { trackPage: boolean }) {
         };
       },
     }),
-    [client, mutationApi, extensions, user, userRules, pageItems, assistantConfig, buildTools]
+    [client, mutationApi, extensions, user, userRules, pageItems, assistantConfig, buildTools, store, toolDefs]
   );
 
   const send = useCallback(
@@ -474,6 +545,7 @@ export function useAssistant(opts: { trackPage: boolean }) {
   );
 
   const open = useCallback((req: OpenRequest) => store.open(req, env), [store, env]);
+  const compactNow = useCallback(() => store.compactNow(env), [store, env]);
 
   const { model, contextSize, mode, skill, context, attached, current, input } = state;
   const contextInfo = useMemo(
@@ -532,6 +604,7 @@ export function useAssistant(opts: { trackPage: boolean }) {
     setEffort,
     setContextSize,
     contextInfo,
+    compactNow,
     extensions,
     questions,
     components,

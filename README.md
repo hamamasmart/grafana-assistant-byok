@@ -25,6 +25,12 @@ What's implemented, and what only exists in Grafana Cloud, is listed in [`docs/c
 - Search dashboards, query data sources, read alerts, create and edit dashboards.
 - Tools for data sources you don't have are left out.
 
+**Saving is left to the user**, as when editing by hand:
+- The assistant edits dashboards live and builds new ones on an unsaved new dashboard; the user saves with Grafana's Save button.
+- New alert rules open filled in, in Grafana's alert rule form.
+
+**Long conversations** are summarized automatically when they approach the context size, and the chat keeps the full history.
+
 **In-browser tools**
 - Look at the screen: a screenshot of the open dashboard, one panel, or the page, taken in the browser. This needs a model that accepts images, marked **Images** in the configuration. Screenshots are never stored.
 - Navigate Grafana.

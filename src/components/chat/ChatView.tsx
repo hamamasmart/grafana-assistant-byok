@@ -10,6 +10,7 @@ import type { OpenRequest } from '../../state/chatStore';
 import { testIds } from '../testIds';
 import { Chip, Composer, Option } from './Composer';
 import { ContextMeter } from './ContextMeter';
+import { SummaryDivider } from './SummaryDivider';
 import { HistoryList } from './HistoryList';
 import { ExchangeView } from './Messages';
 import { SettingsPanel } from './SettingsPanel';
@@ -58,6 +59,9 @@ export function ChatView({ variant, request, presentation }: Props) {
 
   const busy = state.live !== null;
   const exchanges = state.current.exchanges;
+  // The first exchange the model still sees verbatim (earlier ones are summarized).
+  const upTo = state.current.compaction?.upTo;
+  const summaryAt = upTo === undefined ? -1 : exchanges.findIndex((ex) => (ex.messagesBefore ?? 0) >= upTo);
 
   // Requests from openAssistant()/toggleAssistant() anywhere in Grafana. The
   // sidebar remounts this view per request (key), so it starts on the chat.
@@ -198,17 +202,21 @@ export function ChatView({ variant, request, presentation }: Props) {
         />
       ) : (
         exchanges.map((ex, i) => (
-          <ExchangeView
-            key={`${state.current.id}-${i}`}
-            exchange={ex}
-            live={i === exchanges.length - 1 ? state.live : null}
-            isLast={i === exchanges.length - 1}
-            busy={busy}
-            onRetry={() => a.send(ex.user, true)}
-            onEdit={edit}
-            modelLabel={a.config?.models.find((m) => m.id === ex.model)?.label}
-            components={a.components as Record<string, React.ComponentType<Record<string, unknown>>>}
-          />
+          <React.Fragment key={`${state.current.id}-${i}`}>
+            {i === summaryAt && state.current.compaction && (
+              <SummaryDivider summary={state.current.compaction.summary} />
+            )}
+            <ExchangeView
+              exchange={ex}
+              live={i === exchanges.length - 1 ? state.live : null}
+              isLast={i === exchanges.length - 1}
+              busy={busy}
+              onRetry={() => a.send(ex.user, true)}
+              onEdit={edit}
+              modelLabel={a.config?.models.find((m) => m.id === ex.model)?.label}
+              components={a.components as Record<string, React.ComponentType<Record<string, unknown>>>}
+            />
+          </React.Fragment>
         ))
       )}
     </div>
@@ -232,7 +240,16 @@ export function ChatView({ variant, request, presentation }: Props) {
       efforts={efforts}
       effort={state.effort}
       onEffortChange={a.setEffort}
-      status={a.contextInfo && <ContextMeter info={a.contextInfo} onSizeChange={a.setContextSize} disabled={busy} />}
+      status={
+        a.contextInfo && (
+          <ContextMeter
+            info={a.contextInfo}
+            onSizeChange={a.setContextSize}
+            onCompact={() => void a.compactNow()}
+            disabled={busy}
+          />
+        )
+      }
       placeholder={editing ? 'Edit your message…' : undefined}
       autoFocus={sidebar}
       focusRequest={state.focusTick}

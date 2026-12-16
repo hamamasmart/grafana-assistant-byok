@@ -2,6 +2,7 @@
 // and the inline assistant, so a conversation continues when you switch views
 // or navigate.
 
+import { COMPACT_STEP, Compaction, modelHistory } from '../assistant/compaction';
 import { useSyncExternalStore } from 'react';
 import { ACTIVE_CHAT_ID_KEY } from '../constants';
 import { ChatMessage, Step, runAgent, AgentDeps } from '../assistant/agent';
@@ -64,6 +65,15 @@ export interface SendEnv {
     skill?: string;
     context: string[];
   }) => Promise<AgentDeps>;
+  /**
+   * Summarizes older messages when the conversation (plus `next`) gets close
+   * to the context size, or always with `force`. Null: nothing to do.
+   */
+  compact?: (
+    conversation: Conversation,
+    opts: { force: boolean; next?: ChatMessage },
+    signal: AbortSignal
+  ) => Promise<Compaction | null>;
 }
 
 type Listener = () => void;
@@ -212,6 +222,32 @@ export class ChatStore {
     this.abort?.abort();
   }
 
+  /** Summarizes the older messages now ("Compact now" in the context meter). */
+  async compactNow(env: SendEnv): Promise<boolean> {
+    if (this.busy || !env.compact) {
+      return false;
+    }
+    const conversation = this.state.current;
+    const controller = new AbortController();
+    this.abort = controller;
+    this.set({ live: [{ kind: 'tool', id: 'compact', name: COMPACT_STEP, args: '{}', status: 'running' }] });
+    try {
+      const next = await env.compact(conversation, { force: true }, controller.signal);
+      if (!next) {
+        return false;
+      }
+      const updated: Conversation = { ...conversation, compaction: next, updatedAt: Date.now() };
+      const conversations = saveConversation(this.login, updated, this.storage);
+      this.set({ conversations, current: updated });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      this.abort = null;
+      this.set({ live: null });
+    }
+  }
+
   /**
    * Handles a request to open the assistant (from openAssistant/toggleAssistant
    * in Grafana or another plugin). Each requestId is handled once.
@@ -270,6 +306,9 @@ export class ChatStore {
         exchanges: base.exchanges.slice(0, -1),
       };
       attached = [];
+      if (base.compaction && base.compaction.upTo > base.messages.length) {
+        base = { ...base, compaction: undefined };
+      }
     }
     const pageContext = this.state.context;
     const contextBlocks = [...(pageContext ? [contextForPrompt(pageContext)] : []), ...attached.map(formatItem)];
@@ -304,7 +343,39 @@ export class ChatStore {
     let added: ChatMessage[] = [];
     let usage: Conversation['exchanges'][number]['usage'];
     let error: string | undefined;
+    let compaction = base.compaction;
     try {
+      // Auto-compaction: summarize older messages if the context is getting full.
+      if (env.compact) {
+        const step: Step = { kind: 'tool', id: 'compact', name: COMPACT_STEP, args: '{}', status: 'running' };
+        let shown = false;
+        const timer = setTimeout(() => {
+          shown = true;
+          this.set({ live: [step] });
+        }, 300);
+        try {
+          const next = await env.compact(
+            { ...base, compaction },
+            { force: false, next: userMessage },
+            controller.signal
+          );
+          if (next) {
+            compaction = next;
+            steps = [{ ...step, status: 'done', result: next.summary }];
+            this.set({ live: steps, current: { ...this.state.current, compaction: next } });
+          } else if (shown) {
+            this.set({ live: [] });
+          }
+        } catch (e) {
+          if (controller.signal.aborted) {
+            throw e;
+          }
+          // Not fatal: the request is still trimmed to fit.
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      const compactSteps = steps;
       const deps = await env.makeDeps({
         model: this.state.model,
         effort: this.state.effort,
@@ -314,12 +385,12 @@ export class ChatStore {
         context: contextBlocks,
       });
       const result = await runAgent(
-        [...history, userMessage],
+        [...modelHistory(history, compaction), userMessage],
         deps,
         (s) => {
-          steps = s;
+          steps = [...compactSteps, ...s];
           if (this.state.current.id === pending.id) {
-            this.set({ live: s });
+            this.set({ live: steps });
           }
         },
         controller.signal
@@ -335,6 +406,7 @@ export class ChatStore {
       ...pending,
       updatedAt: Date.now(),
       messages: error ? history : [...history, userMessage, ...added],
+      compaction,
       exchanges,
     };
     const conversations = saveConversation(this.login, finished, this.storage);

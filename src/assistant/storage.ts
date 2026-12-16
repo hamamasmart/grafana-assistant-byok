@@ -1,6 +1,7 @@
 // Conversations are kept in the browser's localStorage, per Grafana user.
 
 import type { ChatMessage, Step } from './agent';
+import type { Compaction } from './compaction';
 import type { PageContext } from './context';
 import type { Usage } from './stream';
 
@@ -29,6 +30,8 @@ export interface Conversation {
   messages: ChatMessage[];
   /** What the UI shows, one entry per user message. */
   exchanges: Exchange[];
+  /** Summary of the older messages the model gets instead of them (auto-compaction). */
+  compaction?: Compaction;
 }
 
 export const MAX_CONVERSATIONS = 30;

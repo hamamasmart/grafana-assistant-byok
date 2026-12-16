@@ -234,6 +234,12 @@ function mutationTools(api: DashboardMutationAPI): ClientTool[] {
         if (!commands().includes(command)) {
           return fail(`Unknown or unavailable command "${command}". Available: ${commands().join(', ')}`);
         }
+        // Edits stay unsaved: the user saves with Grafana's Save button.
+        if (/SAVE|PUBLISH|DELETE_DASHBOARD/i.test(command)) {
+          return fail(
+            'The assistant does not save dashboards. Leave the changes unsaved and tell the user to save with the Save button.'
+          );
+        }
         try {
           const result = await api.execute({ type: command, payload: args.payload ?? {} });
           return ok(stringify(result ?? 'done'));
@@ -316,9 +322,11 @@ function previewTool(storage: KeyValueStorage): ClientTool {
 export function buildClientTools(env: ClientToolEnv): ClientTool[] {
   return [
     ...navigationTools(),
-    ...(env.mutationApi ? mutationTools(env.mutationApi) : []),
+    ...(env.mutationApi ? [...mutationTools(env.mutationApi), newDashboardTool()] : []),
+    alertDraftTool(),
     ...(env.functions ? functionTools(env.functions) : []),
-    ...(env.userStorage ? [previewTool(env.userStorage)] : []),
+    // Previews only when live editing isn't available (the preview page has no Save button).
+    ...(env.userStorage && !env.mutationApi ? [previewTool(env.userStorage)] : []),
     ...(env.capture ? [lookTool(env.capture)] : []),
     ...(env.extraTools ?? []),
   ];
@@ -350,4 +358,141 @@ export function dashboardToOpen(toolName: string, resultText: string, currentPat
     return null;
   }
   return target;
+}
+
+export const ALERT_DRAFT_TOOL = 'draft_alert_rule';
+
+function pairs(v: unknown): Array<{ key: string; value: string }> {
+  return v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.entries(v as Record<string, unknown>)
+        .filter(([, value]) => value !== undefined && value !== null && value !== '')
+        .map(([key, value]) => ({ key, value: String(value) }))
+    : [];
+}
+
+/** The new-alert-rule form URL with the rule filled in (Grafana's `defaults` parameter; nothing is saved). */
+export function alertDraftUrl(args: Record<string, unknown>): string {
+  const contactPoint = typeof args.contact_point === 'string' && args.contact_point ? args.contact_point : undefined;
+  const values: Record<string, unknown> = {
+    name: args.title,
+    type: 'grafana-alerting',
+    queries: args.data,
+    condition: args.condition,
+    folder:
+      typeof args.folder_uid === 'string' && args.folder_uid
+        ? { uid: args.folder_uid, title: String(args.folder_title ?? '') }
+        : undefined,
+    group: args.group,
+    evaluateEvery: args.evaluate_every,
+    evaluateFor: args.pending_period,
+    labels: pairs(args.labels),
+    annotations: pairs(args.annotations),
+    noDataState: args.no_data_state,
+    execErrState: args.exec_err_state,
+    manualRouting: Boolean(contactPoint),
+    contactPoints: contactPoint
+      ? {
+          grafana: {
+            selectedContactPoint: contactPoint,
+            overrideGrouping: false,
+            groupBy: [],
+            overrideTimings: false,
+            groupWaitValue: '',
+            groupIntervalValue: '',
+            repeatIntervalValue: '',
+            muteTimeIntervals: [],
+          },
+        }
+      : undefined,
+  };
+  const clean = Object.fromEntries(Object.entries(values).filter(([, v]) => v !== undefined && v !== ''));
+  return `/alerting/new/alerting?defaults=${encodeURIComponent(JSON.stringify(clean))}`;
+}
+
+function alertDraftTool(): ClientTool {
+  return {
+    definition: {
+      type: 'function',
+      function: {
+        name: ALERT_DRAFT_TOOL,
+        description:
+          'Open Grafana\'s new alert rule form filled in with a rule, WITHOUT saving it. The user reviews it and clicks Save. Use this for new alert rules unless the user explicitly asked you to save the rule. `data` is the Grafana-managed alert query list, in the same format as an existing rule\'s data (read one with alerting_rules_read): usually the data query (refId A, datasourceUid, relativeTimeRange {from: seconds, to: 0}, model), a reduce expression (B, datasourceUid "__expr__", model {type: "reduce", expression: "A", reducer: "last"}) and a threshold expression (C, model {type: "threshold", expression: "B", conditions: [{evaluator: {type: "gt", params: [value]}}]}), with condition "C".',
+        parameters: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', description: 'Rule name.' },
+            data: {
+              type: 'array',
+              items: { type: 'object' },
+              description: 'Alert queries and expressions (Grafana-managed rule data).',
+            },
+            condition: { type: 'string', description: 'refId of the condition, e.g. "C".' },
+            folder_uid: { type: 'string' },
+            folder_title: { type: 'string' },
+            group: { type: 'string', description: 'Evaluation group name.' },
+            evaluate_every: { type: 'string', description: 'Group evaluation interval, e.g. "1m".' },
+            pending_period: {
+              type: 'string',
+              description: 'How long the condition must hold before firing, e.g. "5m".',
+            },
+            labels: { type: 'object', description: 'Label key/values.' },
+            annotations: { type: 'object', description: 'e.g. {summary, description, runbook_url}.' },
+            no_data_state: { type: 'string', enum: ['NoData', 'Alerting', 'OK', 'KeepLast'] },
+            exec_err_state: { type: 'string', enum: ['Error', 'Alerting', 'OK', 'KeepLast'] },
+            contact_point: { type: 'string', description: 'Contact point name to notify (simplified routing).' },
+          },
+          required: ['title', 'data', 'condition'],
+        },
+      },
+    },
+    run: async (args) => {
+      if (!Array.isArray(args.data) || args.data.length === 0 || typeof args.title !== 'string') {
+        return fail('title, data (non-empty array) and condition are required.');
+      }
+      locationService.push(alertDraftUrl(args));
+      return ok(
+        `Opened the new alert rule form filled in with "${args.title}". Nothing is saved: the user reviews the rule there and clicks Save. Tell them to check the query preview and the threshold.`
+      );
+    },
+  };
+}
+
+export const NEW_DASHBOARD_TOOL = 'new_dashboard';
+
+/** Opens a new, unsaved dashboard to build live (the user saves it, as with any new dashboard). */
+function newDashboardTool(): ClientTool {
+  return {
+    definition: {
+      type: 'function',
+      function: {
+        name: NEW_DASHBOARD_TOOL,
+        description:
+          "Open a new, empty, unsaved dashboard in front of the user (like Dashboards > New). Then build it live with dashboard_execute (e.g. set the title, add panels). Nothing is saved: the user saves it with Grafana's Save button when they're happy.",
+        parameters: {
+          type: 'object',
+          properties: {
+            folder_uid: { type: 'string', description: 'Folder to propose when the user saves (optional).' },
+          },
+        },
+      },
+    },
+    run: async (args, signal) => {
+      const folder =
+        typeof args.folder_uid === 'string' && args.folder_uid
+          ? `?folderUid=${encodeURIComponent(args.folder_uid)}`
+          : '';
+      locationService.push(`/dashboard/new${folder}`);
+      // Give the new dashboard a moment to load before it's edited.
+      await new Promise<void>((resolve, reject) => {
+        const t = setTimeout(resolve, 1500);
+        signal.addEventListener('abort', () => {
+          clearTimeout(t);
+          reject(new DOMException('Aborted', 'AbortError'));
+        });
+      });
+      return ok(
+        'A new unsaved dashboard is open. Build it with dashboard_execute (list the commands with dashboard_commands first). Do not save it; tell the user to save it with the Save button.'
+      );
+    },
+  };
 }

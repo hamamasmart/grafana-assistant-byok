@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.0
+
+- **The user saves, as when editing by hand:** the assistant no longer saves dashboards.
+  - It edits the open dashboard live, opening another dashboard first when needed. The user saves with Grafana's Save button.
+  - New dashboards are built live on an unsaved new dashboard (`new_dashboard`).
+  - The Grafana tool that saves dashboards (`update_dashboard`) isn't offered to the model, and save commands of the Dashboard Mutation API are refused.
+- **Alert rule drafts:** `draft_alert_rule` opens Grafana's new alert rule form filled in (query, condition, folder, labels, contact point). The user reviews it and saves. Rules are saved directly only when the user explicitly asks.
+- **Auto-compaction:** when a conversation passes 80% of the usable context, the older messages are summarized by the model (goals, decisions, numbers, IDs, working queries, what was changed), and the model continues from the summary plus the recent messages.
+  - The chat keeps the full history, with a divider showing where the summary starts.
+  - The context meter has a "Compact now" button.
+
 ## 1.2.0
 
 - **Context size:** pick how large a context to use, per model. The choice is remembered.
