@@ -59,15 +59,17 @@ export interface ContextInfo {
 
 export type Health = { state: 'loading' } | { state: 'ok' } | { state: 'error'; message: string };
 
-let datasourceTypesPromise: Promise<Set<string>> | null = null;
-function datasourceTypes(): Promise<Set<string>> {
-  if (!datasourceTypesPromise) {
-    datasourceTypesPromise = getBackendSrv()
+let datasourcesPromise: Promise<Array<{ uid: string; type: string }>> | null = null;
+function datasources(): Promise<Array<{ uid: string; type: string }>> {
+  if (!datasourcesPromise) {
+    datasourcesPromise = getBackendSrv()
       .get('/api/datasources', undefined, undefined, { showErrorAlert: false })
-      .then((list: Array<{ type: string }>) => new Set(list.map((d) => d.type)))
-      .catch(() => new Set<string>());
+      .catch(() => []);
   }
-  return datasourceTypesPromise;
+  return datasourcesPromise;
+}
+async function datasourceTypes(): Promise<Set<string>> {
+  return new Set((await datasources()).map((d) => d.type));
 }
 
 let configPromise: Promise<AssistantConfig> | null = null;
@@ -86,7 +88,7 @@ const titleCache = new Map<string, Promise<{ title?: string; panels: Map<string,
 /** Clears the per-tab caches (for tests, and after an admin changes settings). */
 export function resetAssistantCaches() {
   configPromise = null;
-  datasourceTypesPromise = null;
+  datasourcesPromise = null;
   titleCache.clear();
 }
 
@@ -374,7 +376,9 @@ export function useAssistant(opts: { trackPage: boolean }) {
   const buildTools = useCallback(
     async (model: string | undefined) => {
       const modelInfo = assistantConfig?.models.find((m) => m.id === model);
+      const dsList = await datasources();
       const clientTools: ClientTool[] = buildClientTools({
+        datasourceTypeOf: (uid) => dsList.find((d) => d.uid === uid)?.type,
         mutationApi,
         functions: extensions.functions,
         userStorage,

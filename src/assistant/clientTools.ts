@@ -7,6 +7,7 @@ import { PLUGIN_BASE_URL, SIDEBAR_TITLE, PLUGIN_ID } from '../constants';
 import { z } from 'zod';
 import type { ToolResult } from './agent';
 import type { Capture } from './capture';
+import { DatasourceTypeOf, classicToV2, v2ToClassic } from './dashboardJson';
 
 export interface ToolDefinition {
   type: 'function';
@@ -42,6 +43,8 @@ export interface ClientToolEnv {
   userStorage?: KeyValueStorage;
   /** Tools passed in by callers (e.g. inline assistant `tools`, created with createTool). */
   extraTools?: ClientTool[];
+  /** Data source type by UID (to convert dashboard JSON). */
+  datasourceTypeOf?: DatasourceTypeOf;
   /** Takes a screenshot; only set when the selected model accepts images. */
   capture?: (opts: { panel?: string }, signal: AbortSignal) => Promise<Capture>;
 }
@@ -240,7 +243,7 @@ function firstSentence(text: unknown): string {
 
 function commandList(api: DashboardMutationAPI, cmds: string[]): string {
   if (cmds.length === 0) {
-    return 'No dashboard is open, so there is nothing to edit live. Open one with open_dashboard, or start a new one with new_dashboard.';
+    return 'No dashboard is open, so there is nothing to edit live. Open one with open_dashboard, or create one with apply_dashboard (new: true).';
   }
   const lines = cmds.map((c) => {
     const schema = payloadJsonSchema(api.getPayloadSchema(c)) as { description?: string };
@@ -250,7 +253,7 @@ function commandList(api: DashboardMutationAPI, cmds: string[]): string {
   return `Commands available on the open dashboard (get a payload schema with dashboard_commands before first use):\n${lines.join('\n')}`;
 }
 
-function mutationTools(api: DashboardMutationAPI): ClientTool[] {
+function mutationTools(api: DashboardMutationAPI, typeOf: DatasourceTypeOf = () => undefined): ClientTool[] {
   return [
     {
       definition: {
@@ -326,7 +329,7 @@ function mutationTools(api: DashboardMutationAPI): ClientTool[] {
         }
       },
     },
-    newDashboardTool(api),
+    ...dashboardJsonTools(api, typeOf),
   ];
 }
 
@@ -401,7 +404,7 @@ function previewTool(storage: KeyValueStorage): ClientTool {
 export function buildClientTools(env: ClientToolEnv): ClientTool[] {
   return [
     ...navigationTools(env.mutationApi),
-    ...(env.mutationApi ? mutationTools(env.mutationApi) : []),
+    ...(env.mutationApi ? mutationTools(env.mutationApi, env.datasourceTypeOf) : []),
     alertDraftTool(),
     ...(env.functions ? functionTools(env.functions) : []),
     // Previews only when live editing isn't available (the preview page has no Save button).
@@ -536,35 +539,124 @@ function alertDraftTool(): ClientTool {
   };
 }
 
-export const NEW_DASHBOARD_TOOL = 'new_dashboard';
+async function run(
+  api: DashboardMutationAPI,
+  type: string,
+  payload: unknown = {}
+): Promise<{ success?: boolean; data?: any; error?: string }> {
+  const r = (await api.execute({ type, payload })) as { success?: boolean; data?: any; error?: string } | undefined;
+  return r ?? {};
+}
 
-/** Opens a new, unsaved dashboard to build live (the user saves it, as with any new dashboard). */
-function newDashboardTool(api: DashboardMutationAPI): ClientTool {
-  return {
-    definition: {
-      type: 'function',
-      function: {
-        name: NEW_DASHBOARD_TOOL,
-        description:
-          "Open a new, empty, unsaved dashboard in front of the user (like Dashboards > New), then build it live with dashboard_execute (UPDATE_DASHBOARD_SETTINGS for title and time range, then panels, ideally one APPLY_SPEC). Nothing is saved: the user saves it with Grafana's Save button.",
-        parameters: {
-          type: 'object',
-          properties: {
-            folder_uid: { type: 'string', description: 'Folder to propose when the user saves (optional).' },
+/** Build or replace a dashboard in one call from classic JSON, unsaved; read the open one as classic JSON. */
+function dashboardJsonTools(api: DashboardMutationAPI, typeOf: DatasourceTypeOf): ClientTool[] {
+  return [
+    {
+      definition: {
+        type: 'function',
+        function: {
+          name: 'apply_dashboard',
+          description:
+            "Create or change a dashboard in ONE call from classic Grafana dashboard JSON (the format of Grafana's dashboard API): title, description, tags, time {from, to}, refresh, panels [{id, type, title, gridPos {x, y, w, h} (24 columns), datasource {type, uid}, targets [...], fieldConfig {defaults {unit, ...}, overrides}, options, transformations}], rows as panels of type \"row\". With new: true it opens a new dashboard first; otherwise it replaces the dashboard open on screen (read it first with get_open_dashboard and keep what you weren't asked to change). The result is live and UNSAVED: the user reviews it and saves with Grafana's Save button. Returns panel errors, if any.",
+          parameters: {
+            type: 'object',
+            properties: {
+              dashboard: { type: 'object', description: 'Classic dashboard JSON (no uid/version needed).' },
+              new: { type: 'boolean', description: 'Open a new dashboard and build it there.' },
+            },
+            required: ['dashboard'],
           },
         },
       },
+      run: async (args, signal) => {
+        const dash = args.dashboard;
+        if (!dash || typeof dash !== 'object' || Array.isArray(dash)) {
+          return fail('dashboard (classic dashboard JSON object) is required.');
+        }
+        let cmds = liveCommands(api);
+        const isNew = Boolean(args.new) || !cmds.includes('APPLY_SPEC');
+        if (isNew) {
+          goTo('/dashboard/new');
+          cmds = await waitForDashboard(api, signal);
+        }
+        if (!cmds.includes('APPLY_SPEC')) {
+          return fail(
+            'No editable dashboard is open (APPLY_SPEC unavailable). Open the dashboard first with open_dashboard, or pass new: true.'
+          );
+        }
+        const { spec, warnings } = classicToV2(JSON.parse(JSON.stringify(dash)), typeOf);
+        if (!isNew) {
+          // Keep what the classic JSON doesn't carry back (variables, annotations).
+          try {
+            const current = await run(api, 'GET_SPEC');
+            const cur = current.data?.spec;
+            if (cur && !(dash as Record<string, any>).templating) {
+              spec.variables = cur.variables ?? [];
+            }
+            if (cur?.annotations?.length) {
+              spec.annotations = cur.annotations;
+            }
+          } catch {
+            // keep the converted defaults
+          }
+        }
+        let applied: { success?: boolean; error?: string };
+        try {
+          applied = await run(api, 'APPLY_SPEC', { spec, validate: true });
+        } catch (e) {
+          return fail(`APPLY_SPEC failed: ${e instanceof Error ? e.message : String(e)}`);
+        }
+        if (!applied.success) {
+          return fail(
+            `The dashboard was not applied: ${applied.error ?? 'unknown error'}. Fix the JSON and call apply_dashboard again.`
+          );
+        }
+        const panels = Object.keys(spec.elements).length;
+        const lines = [
+          `Applied "${spec.title}" (${panels} panels, time ${spec.timeSettings.from} to ${spec.timeSettings.to}). It is UNSAVED: tell the user to review it and click Save.`,
+          ...warnings.map((w) => `Warning: ${w}`),
+        ];
+        if (cmds.includes('GET_PANEL_ERRORS')) {
+          await new Promise((r) => setTimeout(r, 2500));
+          try {
+            const errs = await run(api, 'GET_PANEL_ERRORS');
+            const text = JSON.stringify(errs.data ?? {});
+            if (errs.success && text && !/^(\{\}|\[\]|\{"errors":\[\]\}|\{"panels":\[\]\})$/.test(text)) {
+              lines.push(`Panel errors (fix them and apply again): ${text.slice(0, 3000)}`);
+            } else {
+              lines.push('No panel errors reported.');
+            }
+          } catch {
+            // ignore
+          }
+        }
+        return ok(lines.join('\n'));
+      },
     },
-    run: async (args, signal) => {
-      const folder =
-        typeof args.folder_uid === 'string' && args.folder_uid
-          ? `?folderUid=${encodeURIComponent(args.folder_uid)}`
-          : '';
-      goTo(`/dashboard/new${folder}`);
-      const cmds = await waitForDashboard(api, signal);
-      return ok(
-        `A new unsaved dashboard is open. Do not save it; the user saves it with the Save button.\n${commandList(api, cmds)}`
-      );
+    {
+      definition: {
+        type: 'function',
+        function: {
+          name: 'get_open_dashboard',
+          description:
+            'The dashboard open on screen, including unsaved changes, as classic dashboard JSON. Read it before changing a dashboard with apply_dashboard.',
+          parameters: { type: 'object', properties: {} },
+        },
+      },
+      run: async () => {
+        if (!liveCommands(api).includes('GET_SPEC')) {
+          return fail('No dashboard is open. Open one with open_dashboard first.');
+        }
+        try {
+          const r = await run(api, 'GET_SPEC');
+          if (!r.success || !r.data?.spec) {
+            return fail(r.error ?? 'Could not read the dashboard.');
+          }
+          return ok(JSON.stringify(v2ToClassic(r.data.spec)));
+        } catch (e) {
+          return fail(e instanceof Error ? e.message : String(e));
+        }
+      },
     },
-  };
+  ];
 }

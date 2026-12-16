@@ -83,7 +83,8 @@ describe('client tools', () => {
   it('lists the live commands (without planning ones), refuses plan previews, and waits for new dashboards', async () => {
     let mounted = false;
     const api = {
-      getAvailableCommands: () => (mounted ? ['RENDER_PLAN', 'ADD_PANEL', 'UPDATE_DASHBOARD_SETTINGS'] : ['RENDER_PLAN']),
+      getAvailableCommands: () =>
+        mounted ? ['RENDER_PLAN', 'ADD_PANEL', 'UPDATE_DASHBOARD_SETTINGS'] : ['RENDER_PLAN'],
       getPayloadSchema: () => null,
       execute: jest.fn(async () => ({ success: true })),
     };
@@ -94,12 +95,38 @@ describe('client tools', () => {
     expect((await exec.run({ command: 'RENDER_PLAN', payload: {} }, signal)).isError).toBe(true);
     expect(api.execute).not.toHaveBeenCalled();
 
-    const created = tools.find((t) => t.definition.function.name === 'new_dashboard')!;
+    const apply = tools.find((t) => t.definition.function.name === 'apply_dashboard')!;
     setTimeout(() => (mounted = true), 50);
-    const result = await created.run({}, signal);
+    api.getAvailableCommands = () =>
+      mounted ? ['RENDER_PLAN', 'ADD_PANEL', 'APPLY_SPEC', 'GET_SPEC'] : ['RENDER_PLAN'];
+    const result = await apply.run(
+      {
+        new: true,
+        dashboard: {
+          title: 'Kit4',
+          time: { from: 'now-7d', to: 'now' },
+          panels: [
+            {
+              id: 1,
+              type: 'timeseries',
+              title: 'pH',
+              gridPos: { x: 0, y: 0, w: 12, h: 8 },
+              datasource: { uid: 'pg' },
+              targets: [{ refId: 'A', rawSql: 'select 1' }],
+            },
+          ],
+        },
+      },
+      signal
+    );
     expect(locationService.push).toHaveBeenCalledWith('/dashboard/new');
-    expect(result.text).toContain('- ADD_PANEL');
-    expect(result.text).toContain('- UPDATE_DASHBOARD_SETTINGS');
-    expect(result.text).not.toContain('RENDER_PLAN');
+    expect(result.isError).toBe(false);
+    expect(result.text).toContain('Applied "Kit4" (1 panels, time now-7d to now)');
+    const applied = (api.execute as jest.Mock).mock.calls.find((c) => c[0].type === 'APPLY_SPEC')[0].payload.spec;
+    expect(applied.elements['panel-1'].spec.data.spec.queries[0].spec.query).toMatchObject({
+      datasource: { name: 'pg' },
+      spec: { rawSql: 'select 1' },
+    });
+    expect(applied.layout.spec.items[0].spec).toMatchObject({ x: 0, y: 0, width: 12, height: 8 });
   });
 });
