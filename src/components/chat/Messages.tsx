@@ -104,6 +104,11 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
+/** A few tokens arrive in one network chunk, so their "speed" means nothing. */
+function speedMeasurable(u: NonNullable<Exchange['usage']>): boolean {
+  return Boolean(u.generationMs && u.generationMs >= 500 && u.completionTokens >= 20);
+}
+
 function formatUsage(exchange: Exchange, modelLabel?: string): string | null {
   const u = exchange.usage;
   if (!u) {
@@ -113,9 +118,7 @@ function formatUsage(exchange: Exchange, modelLabel?: string): string | null {
   const parts = [
     modelLabel,
     tokens ? `${tokens.toLocaleString()} tokens` : undefined,
-    u.generationMs && u.completionTokens
-      ? `${Math.round(u.completionTokens / (u.generationMs / 1000))} tok/s`
-      : undefined,
+    speedMeasurable(u) ? `${Math.round(u.completionTokens / (u.generationMs! / 1000))} tok/s` : undefined,
     u.cost !== undefined ? `$${u.cost < 0.01 ? u.cost.toFixed(4) : u.cost.toFixed(2)}` : undefined,
   ];
   return parts.filter(Boolean).join(' · ');
@@ -132,8 +135,8 @@ function usageDetails(exchange: Exchange): string {
   const lines = [
     `Input: ${u.promptTokens.toLocaleString()} tokens (all requests of this answer)`,
     `Output: ${u.completionTokens.toLocaleString()} tokens${u.reasoningTokens ? `, ${u.reasoningTokens.toLocaleString()} of them reasoning` : ''}`,
-    u.generationMs && u.completionTokens
-      ? `Speed: ${Math.round(u.completionTokens / (u.generationMs / 1000))} tokens/s over ${secs(u.generationMs)} of generation`
+    speedMeasurable(u)
+      ? `Speed: ${Math.round(u.completionTokens / (u.generationMs! / 1000))} tokens/s over ${secs(u.generationMs!)} of generation`
       : '',
     u.firstTokenMs !== undefined ? `First token after ${secs(u.firstTokenMs)}` : '',
     u.contextTokens

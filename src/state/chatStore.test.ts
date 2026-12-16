@@ -1,5 +1,5 @@
 import { AgentDeps, ChatMessage, STOPPED_NOTE } from '../assistant/agent';
-import { ChatStore } from './chatStore';
+import { ChatStore, RESUME_WITHIN_MS } from './chatStore';
 
 class MemoryStorage {
   private data = new Map<string, string>();
@@ -63,6 +63,19 @@ describe('ChatStore', () => {
     expect(current.exchanges[0].steps).toEqual([{ kind: 'text', text: 'answer 1' }]);
     expect(current.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
     expect(conversations.map((c) => c.id)).toEqual([current.id]);
+  });
+
+  it('continues the conversation that was on screen after a reload, if recent', async () => {
+    const storage = new MemoryStorage() as unknown as Storage;
+    const first = new ChatStore('alice', storage);
+    await first.send('hello', fakeEnv().env);
+    const id = first.getState().current.id;
+    expect(new ChatStore('alice', storage).getState().current.id).toBe(id);
+
+    const now = Date.now();
+    jest.spyOn(Date, 'now').mockReturnValue(now + RESUME_WITHIN_MS + 1000);
+    expect(new ChatStore('alice', storage).getState().current.id).not.toBe(id);
+    jest.restoreAllMocks();
   });
 
   it('adds the page context to the model message, not to what the user sees', async () => {

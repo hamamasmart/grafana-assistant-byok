@@ -82,6 +82,19 @@ export interface SendEnv {
 
 type Listener = () => void;
 
+/** After a page reload the conversation that was on screen continues, if it was used this recently. */
+export const RESUME_WITHIN_MS = 6 * 3600 * 1000;
+
+function resumable(conversations: Conversation[], storage: Storage): Conversation | undefined {
+  try {
+    const id = storage.getItem(ACTIVE_CHAT_ID_KEY);
+    const c = id ? conversations.find((x) => x.id === id) : undefined;
+    return c && Date.now() - c.updatedAt < RESUME_WITHIN_MS ? c : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export class ChatStore {
   private state: ChatState;
   private listeners = new Set<Listener>();
@@ -95,7 +108,7 @@ export class ChatStore {
     const conversations = loadConversations(login, storage);
     this.state = {
       conversations,
-      current: newConversation(),
+      current: resumable(conversations, storage) ?? newConversation(),
       live: null,
       context: null,
       contextDismissed: false,
