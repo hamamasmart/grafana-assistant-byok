@@ -59,6 +59,15 @@ export const plugin = new AppPlugin<{}>()
     configure: () => ({}),
     onClick: (_event, helpers) => helpers.openSidebar(SIDEBAR_TITLE),
   })
+  // Search / command palette → open the side chat. Also the way in on phones,
+  // where Grafana hides the top bar's Assistant button.
+  .addLink({
+    targets: [PluginExtensionPoints.CommandPalette],
+    title: 'Open Grafana Assistant',
+    description: 'Chat about dashboards and data',
+    icon: 'ai-sparkle',
+    onClick: (_event, helpers) => helpers.openSidebar(SIDEBAR_TITLE),
+  })
   // Panel menu → open the side chat about this panel.
   .addLink<PluginExtensionPanelContext>({
     targets: [PluginExtensionPoints.DashboardPanelMenu],

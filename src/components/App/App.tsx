@@ -1,8 +1,7 @@
 import React from 'react';
 import { Route, Routes } from 'react-router-dom';
 import { AppRootProps } from '@grafana/data';
-import { mcp } from '@grafana/llm';
-import pluginJson from '../../plugin.json';
+import { McpProvider } from '../../assistant/mcpClient';
 
 const ChatPage = React.lazy(() => import('../../pages/ChatPage'));
 
@@ -11,11 +10,11 @@ const ChatPage = React.lazy(() => import('../../pages/ChatPage'));
 // the MCP SDK is most of the bundle, and module.tsx loads on every Grafana page.
 function App(_props: AppRootProps) {
   return (
-    <mcp.MCPClientProvider appName={pluginJson.id} appVersion={pluginJson.info.version}>
+    <McpProvider>
       <Routes>
         <Route path="*" element={<ChatPage />} />
       </Routes>
-    </mcp.MCPClientProvider>
+    </McpProvider>
   );
 }
 

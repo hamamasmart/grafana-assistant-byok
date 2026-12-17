@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePageComponents, usePageContext, useQuestions } from '@grafana/assistant';
 import { useRestrictedGrafanaApis } from '@grafana/data';
 import { mcp } from '@grafana/llm';
+import { useMcpClient } from '../../assistant/mcpClient';
 import { config, getBackendSrv, isAppPluginInstalled, locationService, usePluginUserStorage } from '@grafana/runtime';
 import type { AgentDeps } from '../../assistant/agent';
 import { AssistantConfig, ModelOption, fetchConfig, streamCompletion } from '../../assistant/backendClient';
@@ -276,7 +277,7 @@ export function useAssistant(opts: { trackPage: boolean }) {
   const user = config.bootData.user;
   const store: ChatStore = getChatStore(user.login);
   const state = useChatState(store);
-  const { client, enabled: mcpEnabled, error: mcpError } = mcp.useMCPClient();
+  const { client, enabled: mcpEnabled, error: mcpError } = useMcpClient();
   const restricted = useRestrictedGrafanaApis() as { dashboardMutationAPI?: DashboardMutationAPI };
   const userStorage = usePluginUserStorage();
   const pageItems = usePageContext({ allowQuestions: false, allowComponents: true });

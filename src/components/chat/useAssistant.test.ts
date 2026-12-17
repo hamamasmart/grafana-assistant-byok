@@ -1,6 +1,7 @@
 import { isReadOnlyTool } from './useAssistant';
 
 jest.mock('@grafana/llm', () => ({ mcp: {} }));
+jest.mock('../../assistant/mcpClient', () => ({ useMcpClient: () => ({ client: null, enabled: false }) }));
 jest.mock('@grafana/assistant', () => ({}));
 
 describe('isReadOnlyTool', () => {

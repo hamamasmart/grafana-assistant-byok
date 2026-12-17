@@ -80,6 +80,13 @@
         ],
         "title": "Ask Assistant",
         "description": "Ask the assistant about this panel"
+      },
+      {
+        "targets": [
+          "grafana/commandpalette/action"
+        ],
+        "title": "Open Grafana Assistant",
+        "description": "Chat about dashboards and data"
       }
     ],
     "exposedComponents": [

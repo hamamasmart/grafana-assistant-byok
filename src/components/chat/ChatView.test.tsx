@@ -17,9 +17,12 @@ jest.mock('../../assistant/backendClient', () => ({
   streamCompletion: (...args: unknown[]) => streamCompletion(...args),
 }));
 
+jest.mock('../../assistant/mcpClient', () => ({
+  useMcpClient: () => ({ enabled: true, client: { listTools, callTool } }),
+}));
+
 jest.mock('@grafana/llm', () => ({
   mcp: {
-    useMCPClient: () => ({ enabled: true, client: { listTools, callTool } }),
     convertToolsToOpenAI: (tools: Array<{ name: string }>) =>
       tools.map((t) => ({ type: 'function', function: { name: t.name } })),
   },
