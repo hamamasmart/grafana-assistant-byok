@@ -1,11 +1,9 @@
 import React, { Suspense, lazy } from 'react';
 import { AppPlugin, AppRootProps, PluginExtensionPanelContext, PluginExtensionPoints } from '@grafana/data';
-import { mcp } from '@grafana/llm';
 import { LoadingPlaceholder } from '@grafana/ui';
 import type { PageContext } from './assistant/context';
 import type { AppConfigProps } from './components/AppConfig/AppConfig';
 import { SIDEBAR_TITLE } from './constants';
-import pluginJson from './plugin.json';
 import { registerInlineAssistant } from './sdk/inline';
 import type { SidebarProps } from './sidebar/SidebarChat';
 import type { StandalonePromptProps } from './sdk/ExposedComponents';
@@ -22,15 +20,12 @@ registerInlineAssistant();
 
 const fallback = <LoadingPlaceholder text="" />;
 
-// The MCP client connects (over Grafana Live) to the Grafana LLM app's MCP
-// server, which provides the Grafana tools.
+// Keep this file's imports light: Grafana loads it on every page.
 function Root(props: AppRootProps) {
   return (
-    <mcp.MCPClientProvider appName={pluginJson.id} appVersion={pluginJson.info.version}>
-      <Suspense fallback={fallback}>
-        <LazyApp {...props} />
-      </Suspense>
-    </mcp.MCPClientProvider>
+    <Suspense fallback={fallback}>
+      <LazyApp {...props} />
+    </Suspense>
   );
 }
 
