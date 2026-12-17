@@ -331,8 +331,10 @@ const getStyles = (theme: GrafanaTheme2) => ({
     height: 26,
     maxWidth: 220,
     flexShrink: 1,
-    // The text shrinks (ellipsis); the icons never do, so pickers can't overlap.
-    minWidth: 'min-content',
+    // A picker can shrink down to its icons (the text gets an ellipsis, the full
+    // value is in the tooltip); it never overflows into the next picker.
+    minWidth: 44,
+    overflow: 'hidden',
     '& svg': { flexShrink: 0 },
     padding: theme.spacing(0, 0.5),
     borderRadius: theme.shape.radius.default,
@@ -344,7 +346,13 @@ const getStyles = (theme: GrafanaTheme2) => ({
     '&:hover:not(:disabled)': { background: theme.colors.action.hover, color: theme.colors.text.primary },
     '&:disabled': { opacity: 0.5, cursor: 'not-allowed' },
   }),
-  pickerText: css({ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
+  pickerText: css({
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    minWidth: 0,
+    flex: '0 1 auto',
+  }),
   send: css({
     flexShrink: 0,
     display: 'flex',
