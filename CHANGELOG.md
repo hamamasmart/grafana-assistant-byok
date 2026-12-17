@@ -23,6 +23,8 @@ Fixes and polish from hands-on QA (Grafana 13.4, Prometheus and TestData, a Deep
   - New stat and gauge panels get neutral thresholds instead of Grafana's default "red above 80".
   - The prompt asks for units and fitting thresholds.
   - Notes between tool calls are in the user's language.
+  - SQL panels: one series per group comes from a `metric` column instead of a hard-coded column per group, and the time macro is one that doesn't end in a syntax error.
+  - The SQL tools are offered only when Grafana has a SQL data source.
   - Asking for data that isn't there (logs without a logs data source) gets a direct answer, not a long hunt through metrics.
   - Viewers get one refused edit and an explanation, not repeated attempts.
 - **Panel images:** `get_panel_image` is offered only when the image renderer is installed and the model accepts images. MCP image results reach the model as images.
