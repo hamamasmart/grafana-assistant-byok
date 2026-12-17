@@ -9,16 +9,17 @@
 #   dev/compat-test.sh                 # the versions in VERSIONS below
 #   dev/compat-test.sh 13.5.0          # a new Grafana version
 #   SUBPATH=1 dev/compat-test.sh       # Grafana served under /grafana/ (reverse proxy setups)
+#   COMPAT_PORT=3110 dev/compat-test.sh  # if port 3100 is taken
 #
 # Run it before raising grafanaDependency or after upgrading Grafana; see
 # docs/compatibility.md for what to do when a check fails.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 if [ $# -gt 0 ]; then VERSIONS=("$@"); else VERSIONS=(13.2.8 13.3.3 13.4.0); fi
-LLM_APP_URL="https://github.com/hamamasmart/grafana-llm-app/releases/download/v1.3.0-hamama.1/grafana-llm-app-1.3.0-hamama.1.zip"
+LLM_APP_URL="https://github.com/hamamasmart/grafana-llm-app/releases/download/v1.3.0-hamama.2/grafana-llm-app-1.3.0-hamama.2.zip"
 cache="$root/dev/.cache"
-port=3100
-name=grafana-assistant-compat
+port="${COMPAT_PORT:-3100}"
+name="grafana-assistant-compat-${port}"
 sub="${SUBPATH:+/grafana}"
 url="http://127.0.0.1:${port}${sub}"
 

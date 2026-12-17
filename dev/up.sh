@@ -15,7 +15,7 @@ model="${ASSISTANT_MODEL:-deepseek/deepseek-v4.1-flash-1214}"
 
 # The Grafana LLM app (Grafana MCP tools), from the hamamasmart fork's release:
 # tools limited to the signed-in user's permissions.
-llm_app="${LLM_APP:-grafana-llm-app@1.3.0@https://github.com/hamamasmart/grafana-llm-app/releases/download/v1.3.0-hamama.1/grafana-llm-app-1.3.0-hamama.1.zip}"
+llm_app="${LLM_APP:-grafana-llm-app@1.3.0@https://github.com/hamamasmart/grafana-llm-app/releases/download/v1.3.0-hamama.2/grafana-llm-app-1.3.0-hamama.2.zip}"
 
 # Our plugin: one development build + the backend.
 (cd "$plugin" && { [ -d node_modules ] || npm ci --no-audit --no-fund; } \
