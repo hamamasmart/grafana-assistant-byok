@@ -142,6 +142,10 @@ const getStyles = (theme: GrafanaTheme2) => ({
       padding: '1px 4px',
       borderRadius: theme.shape.radius.default,
       background: theme.colors.background.secondary,
+      // A long query or metric name in a sentence breaks instead of running off the
+      // panel (Grafana's global styles keep code on one line).
+      whiteSpace: 'normal',
+      overflowWrap: 'anywhere',
     },
     '& pre': {
       position: 'relative',
@@ -155,7 +159,13 @@ const getStyles = (theme: GrafanaTheme2) => ({
       direction: 'ltr',
       textAlign: 'left',
     },
-    '& pre code': { padding: 0, background: 'none', fontSize: theme.typography.bodySmall.fontSize },
+    '& pre code': {
+      padding: 0,
+      background: 'none',
+      fontSize: theme.typography.bodySmall.fontSize,
+      whiteSpace: 'inherit',
+      overflowWrap: 'normal',
+    },
     '& a': { color: theme.colors.text.link },
     '& table': { borderCollapse: 'collapse', minWidth: '100%', fontSize: theme.typography.bodySmall.fontSize },
     // Prose in cells wraps (break-word never splits a word, so columns keep at
