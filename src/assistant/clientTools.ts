@@ -3,7 +3,7 @@
 // previews, and functions other plugins expose to the Assistant.
 
 import { config, getAppEvents, locationService } from '@grafana/runtime';
-import { PLUGIN_BASE_URL, SIDEBAR_TITLE, PLUGIN_ID } from '../constants';
+import { PLUGIN_BASE_URL, SIDEBAR_TITLE, PLUGIN_ID, grafanaPath } from '../constants';
 import { z } from 'zod';
 import { type ToolResult, truncate } from './agent';
 import type { Capture } from './capture';
@@ -569,7 +569,9 @@ export function normalizeRuleQueries(data: unknown[]): Args[] {
 }
 
 async function folderTitle(uid: string): Promise<string> {
-  const r = await fetch(`/api/folders/${encodeURIComponent(uid)}`, { credentials: 'same-origin' }).catch(() => null);
+  const r = await fetch(grafanaPath(`/api/folders/${encodeURIComponent(uid)}`), { credentials: 'same-origin' }).catch(
+    () => null
+  );
   const body = r?.ok ? await r.json().catch(() => null) : null;
   return typeof body?.title === 'string' ? body.title : '';
 }
@@ -641,9 +643,12 @@ export function ruleFormChanges(args: Record<string, unknown>, current?: Record<
 /** Grafana-managed contact points (receivers) by title: resource name (the edit URL's id) and provenance. */
 async function receiverByTitle(title: string): Promise<{ id: string; provenance?: string } | undefined> {
   try {
-    const res = await fetch('/apis/notifications.alerting.grafana.app/v1beta1/namespaces/default/receivers', {
-      credentials: 'same-origin',
-    });
+    const res = await fetch(
+      grafanaPath('/apis/notifications.alerting.grafana.app/v1beta1/namespaces/default/receivers'),
+      {
+        credentials: 'same-origin',
+      }
+    );
     const body = (await res.json()) as {
       items?: Array<{ metadata?: { name?: string; annotations?: Record<string, string> }; spec?: { title?: string } }>;
     };
@@ -862,7 +867,9 @@ function dashboardTools(api: DashboardMutationAPI, typeOf: DatasourceTypeOf): Cl
       return null;
     }
     const cmds = await waitForDashboard(api, signal);
-    const saved = await fetch(`/api/dashboards/uid/${encodeURIComponent(uid)}`, { credentials: 'same-origin' })
+    const saved = await fetch(grafanaPath(`/api/dashboards/uid/${encodeURIComponent(uid)}`), {
+      credentials: 'same-origin',
+    })
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null);
     if (saved?.dashboard?.title) {
@@ -1051,7 +1058,7 @@ function alertRuleTools(): ClientTool[] {
         if (typeof args.uid !== 'string' || !args.uid) {
           return fail('uid is required.');
         }
-        const saved = await fetch(`/api/v1/provisioning/alert-rules/${encodeURIComponent(args.uid)}`, {
+        const saved = await fetch(grafanaPath(`/api/v1/provisioning/alert-rules/${encodeURIComponent(args.uid)}`), {
           credentials: 'same-origin',
         })
           .then((r) => (r.ok ? r.json() : null))
@@ -1414,14 +1421,16 @@ export async function currentView(api: DashboardMutationAPI | undefined): Promis
   }
   let m = path.match(/^\/alerting\/grafana\/([^/]+)\/view/);
   if (m) {
-    const rule = await fetch(`/api/v1/provisioning/alert-rules/${m[1]}`, { credentials: 'same-origin' })
+    const rule = await fetch(grafanaPath(`/api/v1/provisioning/alert-rules/${m[1]}`), { credentials: 'same-origin' })
       .then((x) => (x.ok ? x.json() : null))
       .catch(() => null);
     return { kind: 'alert_rule', mode: 'view', uid: m[1], page, rule };
   }
   m = path.match(/^\/alerting\/silence\/([^/]+)\/view/);
   if (m) {
-    const silence = await fetch(`/api/alertmanager/grafana/api/v2/silence/${m[1]}`, { credentials: 'same-origin' })
+    const silence = await fetch(grafanaPath(`/api/alertmanager/grafana/api/v2/silence/${m[1]}`), {
+      credentials: 'same-origin',
+    })
       .then((x) => (x.ok ? x.json() : null))
       .catch(() => null);
     return { kind: 'silence', mode: 'view', id: m[1], page, silence };
@@ -1543,7 +1552,7 @@ function identityTools(): ClientTool[] {
         if (typeof args.query === 'string' && args.query) {
           params.set('query', args.query);
         }
-        const res = await fetch(`/api/dashboard/snapshots?${params}`, { credentials: 'same-origin' });
+        const res = await fetch(grafanaPath(`/api/dashboard/snapshots?${params}`), { credentials: 'same-origin' });
         if (!res.ok) {
           return fail(`Grafana answered ${res.status} listing snapshots.`);
         }
