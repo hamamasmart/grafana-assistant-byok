@@ -75,7 +75,8 @@ export async function streamCompletion(
     try {
       const body = await res.json();
       const detail = body?.detail?.error?.message ?? body?.detail?.message;
-      message = [body?.error, detail].filter(Boolean).join(': ') || message;
+      const error = typeof body?.error === 'string' ? body.error.replace(/\.?$/, '.') : '';
+      message = [error, detail && `Provider’s message: ${detail}`].filter(Boolean).join(' ') || message;
     } catch {
       // keep the status message
     }

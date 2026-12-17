@@ -288,14 +288,15 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := a.client.Do(upReq)
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "provider request failed: " + err.Error()})
+		log.DefaultLogger.Warn("Provider request failed", "error", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": unreachableMessage(a.settings.ProviderURL, err)})
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		log.DefaultLogger.Warn("Provider error", "status", resp.StatusCode, "body", string(msg))
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": fmt.Sprintf("provider returned %d", resp.StatusCode), "detail": json.RawMessage(validJSONOr(msg))})
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": statusMessage(resp.StatusCode), "detail": json.RawMessage(validJSONOr(msg))})
 		return
 	}
 
