@@ -7,14 +7,21 @@ import { Rule, rulesForPrompt } from './rules';
 export type BuiltInMode = 'assistant' | 'dashboarding' | 'investigation';
 
 export interface ModeContribution {
+  /** `${pluginId}:${modeId}` once read from a manifest. */
   modeId: string;
   label: string;
   description: string;
   whenToUse: string;
+  /** How `prompt` combines with the base guidance; the identity section is always kept. */
+  compose?: 'prepend' | 'append' | 'replace';
+  prompt?: string;
 }
 
 export interface SkillInfo {
+  /** `plugin:${pluginId}:${id}` once read from a manifest. */
   id: string;
+  /** The id the plugin gave it. */
+  localId?: string;
   title: string;
   description: string;
   content: string;
@@ -49,18 +56,32 @@ const MODES: Record<BuiltInMode, string> = {
 };
 
 export function systemPrompt(ctx: PromptContext): string {
-  const mode =
-    (MODES as Record<string, string>)[ctx.mode] ??
-    ctx.contributedModes?.find((m) => m.modeId === ctx.mode)?.description ??
-    MODES.assistant;
+  const contributed = ctx.contributedModes?.find((m) => m.modeId === ctx.mode);
+  const mode = (MODES as Record<string, string>)[ctx.mode] ?? contributed?.description ?? MODES.assistant;
+  const modePrompt = contributed?.prompt?.trim()
+    ? `## Mode: ${contributed.label} (from a plugin)\n${contributed.prompt.trim()}`
+    : '';
+  const compose = modePrompt ? (contributed?.compose ?? 'append') : undefined;
   const parts: string[] = [];
   parts.push(`You are the Grafana Assistant: an AI agent that works inside this Grafana with tools. Follow the organization's and the user's rules, which describe this Grafana's data and conventions.
 
 User: ${ctx.userName} (Grafana role: ${ctx.userRole}). Current time: ${ctx.now.toISOString()} (users are in ${ctx.timezone}).
 
-Current mode: ${ctx.mode}. ${mode}
+Current mode: ${ctx.mode}. ${mode}`);
+  if (compose === 'prepend' || compose === 'replace') {
+    parts.push(modePrompt);
+  }
+  if (compose !== 'replace') {
+    parts.push(BASE_GUIDANCE);
+  }
+  if (compose === 'append') {
+    parts.push(modePrompt);
+  }
+  parts.push(...extras(ctx));
+  return parts.join('\n\n');
+}
 
-## Language
+const BASE_GUIDANCE = `## Language
 Always write in the language of the user's latest message, including short notes between tool calls (an English question gets an English answer, whatever language dashboards or earlier messages use). Dashboard names, identifiers, queries and field names stay as they are.
 
 ## Data
@@ -91,7 +112,11 @@ You have no tools that save. For each kind of thing there are open_, create_ and
 
 ## Answering
 - Be concise. Use Markdown: short lists, tables for numbers, code blocks for SQL.
-- If the data can't answer the question, say so plainly instead of guessing.`);
+- If the data can't answer the question, say so plainly instead of guessing.`;
+
+/** Sections that depend on the user, the screen, plugins and rules. */
+function extras(ctx: PromptContext): string[] {
+  const parts: string[] = [];
   if (ctx.canSee) {
     parts.push(
       'You can see the screen with look_at_dashboard. After you create or change a dashboard or panel, look at it; fix problems such as "No data", wrong units or unreadable legends before you finish. Use it when the user asks about what is on screen or how something looks.'
@@ -105,12 +130,11 @@ You have no tools that save. For each kind of thing there are open_, create_ and
   if (ctx.canEditOpenDashboard) {
     parts.push('A dashboard is open; read it with get_current and change it with edit_dashboard.');
   }
-  if (ctx.contributedModes?.length) {
+  const otherModes = ctx.contributedModes?.filter((m) => m.modeId !== ctx.mode) ?? [];
+  if (otherModes.length) {
     parts.push(
-      '## Other modes (from plugins)\n' +
-        ctx.contributedModes
-          .map((m) => `- ${m.label} (${m.modeId}): ${m.description} Use when: ${m.whenToUse}`)
-          .join('\n')
+      '## Other modes (from plugins; the user picks the mode in the composer)\n' +
+        otherModes.map((m) => `- ${m.label} (${m.modeId}): ${m.description} Use when: ${m.whenToUse}`).join('\n')
     );
   }
   if (ctx.skill) {
@@ -123,5 +147,5 @@ You have no tools that save. For each kind of thing there are open_, create_ and
   if (ctx.context?.length) {
     parts.push('## Context attached by the user or the page\n' + ctx.context.join('\n\n'));
   }
-  return parts.join('\n\n');
+  return parts;
 }

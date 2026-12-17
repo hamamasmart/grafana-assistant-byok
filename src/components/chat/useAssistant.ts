@@ -40,7 +40,7 @@ import { McpContent, mcpResult } from '../../assistant/mcpResult';
 import { NEEDS_APP, filterToolsByAvailability } from '../../assistant/toolFilter';
 import { PLUGIN_BASE_URL } from '../../constants';
 import { ChatContextItem, formatItem } from '../../sdk/contextItems';
-import { useAssistantExtensions } from '../../sdk/extensions';
+import { findSkill, useAssistantExtensions } from '../../sdk/extensions';
 import type { Conversation } from '../../assistant/storage';
 import { ChatStore, OpenRequest, SendEnv, getChatStore, useChatState } from '../../state/chatStore';
 
@@ -233,7 +233,7 @@ function computeContextInfo(x: ContextInfoInput): ContextInfo | null {
     timezone: userTimezone(x.user.timezone),
     mode: x.mode,
     contributedModes: x.extensions.modes,
-    skill: x.skill ? x.extensions.skills.find((s) => s.id === x.skill || s.title === x.skill) : undefined,
+    skill: findSkill(x.extensions.skills, x.skill),
     canEditOpenDashboard: x.canEdit,
     canSee: Boolean(modelInfo?.vision),
   });
@@ -544,7 +544,7 @@ export function useAssistant(opts: { trackPage: boolean }) {
         const { clientTools, clientNames, tools, modelInfo } = await buildTools(model);
         const size = effectiveContextSize(modelInfo, contextSize);
         const orgRulesText = rulesForPrompt(assistantConfig?.orgRules ?? []);
-        const skillInfo = skill ? extensions.skills.find((s) => s.id === skill || s.title === skill) : undefined;
+        const skillInfo = findSkill(extensions.skills, skill);
         const prompt = systemPrompt({
           userName: user.name || user.login,
           userRole: user.orgRole,

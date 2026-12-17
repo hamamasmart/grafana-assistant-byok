@@ -6,6 +6,7 @@ import { Alert, Button, Icon, IconButton, useStyles2 } from '@grafana/ui';
 import { contextIcon, contextLabel } from '../../assistant/context';
 import { DISPLAY_NAME, PLUGIN_BASE_URL } from '../../constants';
 import { chipOf } from '../../sdk/contextItems';
+import { findSkill, starterFits } from '../../sdk/extensions';
 import type { OpenRequest } from '../../state/chatStore';
 import { testIds } from '../testIds';
 import { Chip, Composer, Option } from './Composer';
@@ -16,6 +17,16 @@ import { ExchangeView } from './Messages';
 import { SettingsPanel } from './SettingsPanel';
 import { resetAssistantCaches, useAssistant } from './useAssistant';
 import { Welcome } from './Welcome';
+
+/** The current Grafana route's path, kept up to date. */
+function usePathname(): string {
+  const [pathname, setPathname] = useState(() => locationService.getLocation().pathname);
+  useEffect(() => {
+    const sub = locationService.getLocationObservable().subscribe((l) => setPathname(l.pathname));
+    return () => sub.unsubscribe();
+  }, []);
+  return pathname;
+}
 
 interface ExtensionSidebarApi {
   canFloat(): boolean;
@@ -45,6 +56,7 @@ const EFFORT_LABELS: Record<string, { label: string; description: string }> = {
 
 export function ChatView({ variant, request, presentation }: Props) {
   const styles = useStyles2(getStyles);
+  const pathname = usePathname();
   const sidebar = variant === 'sidebar';
   const a = useAssistant({ trackPage: sidebar });
   const { store, state, health, ready } = a;
@@ -139,6 +151,8 @@ export function ChatView({ variant, request, presentation }: Props) {
       }))
     : [];
 
+  const skillInfo = findSkill(a.extensions.skills, state.skill);
+  const skillFound = Boolean(skillInfo);
   const chips: Chip[] = [
     ...(sidebar && state.context
       ? [
@@ -159,9 +173,11 @@ export function ChatView({ variant, request, presentation }: Props) {
       ? [
           {
             id: 'skill',
-            label: `/${state.skill}`,
-            icon: 'book-open',
-            title: 'Skill',
+            label: skillInfo ? `/${skillInfo.localId ?? skillInfo.title}` : `/${state.skill} (not found)`,
+            icon: skillFound ? 'book-open' : 'exclamation-triangle',
+            title: skillFound
+              ? `Skill “${skillInfo!.title}”: ${skillInfo!.description}`
+              : 'No installed plugin provides this skill, so it adds nothing. Remove it or send without it.',
             onRemove: () => store.setSkill(undefined),
           },
         ]
@@ -191,7 +207,7 @@ export function ChatView({ variant, request, presentation }: Props) {
           userName={a.userName}
           context={state.context}
           questions={a.questions}
-          starters={a.extensions.starters}
+          starters={a.extensions.starters.filter((st) => starterFits(st, pathname))}
           onPick={(text, context) => {
             if (context?.length) {
               store.attach(context);
