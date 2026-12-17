@@ -75,15 +75,23 @@ function Picker({
   }
   const menu = (
     <Menu>
-      {options.map((o) => (
-        <Menu.Item
-          key={o.value}
-          label={o.label}
-          description={o.description}
-          icon={o.value === current.value ? 'check' : undefined}
-          onClick={() => onChange(o.value)}
-        />
-      ))}
+      {options.map((o) => {
+        const selected = o.value === current.value;
+        return (
+          // Every item gets the check icon's space (invisible unless selected), so
+          // the selected label isn't pushed right of the others.
+          <Menu.Item
+            key={o.value}
+            label={o.label}
+            description={o.description}
+            icon="check"
+            iconColor={selected ? undefined : 'transparent'}
+            role="menuitemradio"
+            ariaChecked={selected}
+            onClick={() => onChange(o.value)}
+          />
+        );
+      })}
     </Menu>
   );
   return (
