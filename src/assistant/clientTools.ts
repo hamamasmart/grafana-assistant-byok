@@ -7,6 +7,7 @@ import { PLUGIN_BASE_URL, SIDEBAR_TITLE, PLUGIN_ID } from '../constants';
 import { z } from 'zod';
 import { type ToolResult, truncate } from './agent';
 import type { Capture } from './capture';
+import type { SkillInfo } from './prompt';
 import { DatasourceTypeOf, classicToV2, v2ToClassic } from './dashboardJson';
 
 export interface ToolDefinition {
@@ -40,6 +41,8 @@ export interface KeyValueStorage {
 export interface ClientToolEnv {
   mutationApi?: DashboardMutationAPI;
   functions?: FunctionNamespace[];
+  /** Skills plugins provide (load_skill). */
+  skills?: SkillInfo[];
   userStorage?: KeyValueStorage;
   /** Tools passed in by callers (e.g. inline assistant `tools`, created with createTool). */
   extraTools?: ClientTool[];
@@ -299,6 +302,7 @@ export function buildClientTools(env: ClientToolEnv): ClientTool[] {
     ...navigationTools(),
     ...grafanaThingTools(env),
     ...(env.functions ? functionTools(env.functions) : []),
+    ...(env.skills?.length ? [skillTool(env.skills)] : []),
     // Previews only when live editing isn't available (the preview page has no Save button).
     ...(env.userStorage && !env.mutationApi ? [previewTool(env.userStorage)] : []),
     ...(env.capture ? [lookTool(env.capture)] : []),
@@ -1482,6 +1486,20 @@ function getCurrentTool(api: DashboardMutationAPI | undefined): ClientTool {
       } catch (e) {
         return fail(e instanceof Error ? e.message : String(e));
       }
+    }
+  );
+}
+
+/** Loads a plugin skill's instructions (the prompt lists only titles, to stay short). */
+function skillTool(skills: SkillInfo[]): ClientTool {
+  return tool(
+    'load_skill',
+    "Load a plugin skill's instructions by id (the ids are listed in the system prompt), then follow them.",
+    { id: { type: 'string' } },
+    ['id'],
+    async (args) => {
+      const s = skills.find((k) => k.id === args.id || k.localId === args.id || k.title === args.id);
+      return s ? ok(`## Skill: ${s.title}\n${s.description}\n\n${s.content}`) : fail(`No skill "${args.id}".`);
     }
   );
 }

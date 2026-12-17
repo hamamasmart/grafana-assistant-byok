@@ -39,6 +39,8 @@ export interface PromptContext {
   contributedModes?: ModeContribution[];
   /** Skill attached to this conversation, if any. */
   skill?: SkillInfo;
+  /** Skills plugins provide; the model loads one with load_skill when a request matches. */
+  availableSkills?: SkillInfo[];
   /** Context items (already formatted for the model). */
   context?: string[];
   /** Capabilities available right now. */
@@ -141,6 +143,13 @@ function extras(ctx: PromptContext): string[] {
   }
   if (ctx.skill) {
     parts.push(`## Skill: ${ctx.skill.title}\n${ctx.skill.description}\n\n${ctx.skill.content}`);
+  }
+  const loadable = ctx.availableSkills?.filter((s) => s.id !== ctx.skill?.id) ?? [];
+  if (loadable.length) {
+    parts.push(
+      '## Skills from plugins\nInstructions for specific tasks. When a request matches one, call load_skill with its id first and follow what it says.\n' +
+        loadable.map((s) => `- ${s.id}: ${s.title}. ${s.description}`).join('\n')
+    );
   }
   const userRules = rulesForPrompt(ctx.userRules ?? []);
   if (userRules) {

@@ -328,3 +328,27 @@ describe('provisionedRefusal', () => {
     expect(provisionedRefusal('Contact point "B"', 'file', 'x')).toContain('by a provisioning file');
   });
 });
+
+describe('load_skill', () => {
+  const skills = [
+    {
+      id: 'plugin:qa:weather',
+      localId: 'weather',
+      title: 'Weather report',
+      description: 'd',
+      content: 'Call it with "TLV".',
+    },
+  ];
+  const load = () => buildClientTools({ skills }).find((t) => t.definition.function.name === 'load_skill')!;
+
+  it('is offered only when plugins provide skills', () => {
+    expect(buildClientTools({}).some((t) => t.definition.function.name === 'load_skill')).toBe(false);
+  });
+
+  it('returns the instructions by id or local id', async () => {
+    const signal = new AbortController().signal;
+    expect((await load().run({ id: 'plugin:qa:weather' }, signal)).text).toContain('Call it with "TLV".');
+    expect((await load().run({ id: 'weather' }, signal)).isError).toBe(false);
+    expect((await load().run({ id: 'nope' }, signal)).isError).toBe(true);
+  });
+});

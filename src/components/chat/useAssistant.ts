@@ -234,6 +234,7 @@ function computeContextInfo(x: ContextInfoInput): ContextInfo | null {
     mode: x.mode,
     contributedModes: x.extensions.modes,
     skill: findSkill(x.extensions.skills, x.skill),
+    availableSkills: x.extensions.skills,
     canEditOpenDashboard: x.canEdit,
     canSee: Boolean(modelInfo?.vision),
   });
@@ -425,6 +426,7 @@ export function useAssistant(opts: { trackPage: boolean }) {
         datasourceTypeOf: (uid) => dsList.find((d) => d.uid === uid)?.type,
         mutationApi,
         functions: extensions.functions,
+        skills: extensions.skills,
         userStorage,
         capture: modelInfo?.vision ? capturePage : undefined,
       });
@@ -554,6 +556,7 @@ export function useAssistant(opts: { trackPage: boolean }) {
           userRules,
           contributedModes: extensions.modes,
           skill: skillInfo,
+          availableSkills: extensions.skills,
           context: [...pageItems.map(formatItem), ...context],
           canEditOpenDashboard: Boolean(mutationApi && clientNames.has('edit_dashboard')),
           canSee: clientNames.has('look_at_dashboard'),

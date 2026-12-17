@@ -32,6 +32,7 @@ Fixes and polish from hands-on QA (Grafana 13.4, Prometheus and TestData, a Deep
 - **Lighter on every Grafana page:** the plugin's entry file, which Grafana loads on every page, is 21 KB instead of 323 KB. The MCP client now loads with the chat.
 - **Filled forms don't show false errors.** A silence drafted by the assistant showed "Required." under its filled-in matchers. The form is now validated again once the values are final.
 - **"Who am I" and snapshots answer for the user.** The Grafana LLM app's `user_info` and `list_snapshots` act as its service account: one described the service account, the other always listed no snapshots. Both now run as the signed-in user.
+- **Plugin skills are found when they're needed.** Skills from other plugins used to apply only when a conversation was opened with one attached. The prompt now lists them briefly, and the model loads one with `load_skill` when a request matches.
 - **Small fixes:**
   - "Saved" confirmation for rules.
   - The settings link opens the Configuration tab.
