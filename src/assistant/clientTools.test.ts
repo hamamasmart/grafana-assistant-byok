@@ -10,6 +10,7 @@ import {
   neutralThresholds,
   normalizeRuleQueries,
   provisionedRefusal,
+  onDashboardPath,
   silenceChanges,
   ruleFormChanges,
   safeGrafanaPath,
@@ -350,5 +351,22 @@ describe('load_skill', () => {
     expect((await load().run({ id: 'plugin:qa:weather' }, signal)).text).toContain('Call it with "TLV".');
     expect((await load().run({ id: 'weather' }, signal)).isError).toBe(false);
     expect((await load().run({ id: 'nope' }, signal)).isError).toBe(true);
+  });
+});
+
+describe('onDashboardPath', () => {
+  it('is true only on a dashboard page', () => {
+    for (const [path, open] of [
+      ['/', false],
+      ['/alerting/list', false],
+      ['/d/abc/my-dash', true],
+      ['/dashboard/new', true],
+    ] as const) {
+      locationService.push(path);
+      expect(onDashboardPath()).toBe(open);
+    }
+    locationService.push('/d/abc/x');
+    expect(onDashboardPath('abc')).toBe(true);
+    expect(onDashboardPath('other')).toBe(false);
   });
 });

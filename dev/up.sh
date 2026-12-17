@@ -30,7 +30,7 @@ docker run -d --name "$name" -p 127.0.0.1:3000:3000 \
   -e GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=grafana-llm-app,grafana-assistant-app \
   -e GF_PLUGINS_DISABLE_PLUGINS=grafana-assistantonboarding-app \
   -e GF_PLUGINS_PLUGIN_ADMIN_ENABLED=false -e GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false \
-  -e GF_AUTH_MANAGED_SERVICE_ACCOUNTS_ENABLED=true -e GF_FEATURE_TOGGLES_ENABLE=externalServiceAccounts \
+  -e GF_AUTH_MANAGED_SERVICE_ACCOUNTS_ENABLED=true -e GF_FEATURE_TOGGLES_ENABLE=externalServiceAccounts,grafana.extensionSidebarFloating \
   grafana/grafana:13.4.0 >/dev/null
 for _ in $(seq 1 90); do curl -sf "$url/api/health" >/dev/null && break; sleep 2; done
 

@@ -98,8 +98,10 @@ function Picker({
         onClick={(e) => e.stopPropagation()}
       >
         <Icon name={icon} size="sm" />
-        <span className={cx(styles.pickerText, iconOnlyWhenNarrow && styles.narrowHidden)}>{current.label}</span>
-        <Icon name="angle-down" size="sm" />
+        <span className={cx(styles.pickerText, styles.tinyHidden, iconOnlyWhenNarrow && styles.narrowHidden)}>
+          {current.label}
+        </span>
+        <Icon name="angle-down" size="sm" className={styles.tinyHidden} />
       </button>
     </Dropdown>
   );
@@ -301,6 +303,10 @@ const getStyles = (theme: GrafanaTheme2) => ({
   narrowHidden: css({
     '@container composer-toolbar (max-width: 480px)': { display: 'none' },
   }),
+  // A phone's floating window: the pickers are icons (the value is in the tooltip).
+  tinyHidden: css({
+    '@container composer-toolbar (max-width: 300px)': { display: 'none' },
+  }),
   pickers: css({
     display: 'flex',
     flex: 1,
@@ -317,7 +323,9 @@ const getStyles = (theme: GrafanaTheme2) => ({
     height: 26,
     maxWidth: 220,
     flexShrink: 1,
-    minWidth: 0,
+    // The text shrinks (ellipsis); the icons never do, so pickers can't overlap.
+    minWidth: 'min-content',
+    '& svg': { flexShrink: 0 },
     padding: theme.spacing(0, 0.5),
     borderRadius: theme.shape.radius.default,
     border: '1px solid transparent',

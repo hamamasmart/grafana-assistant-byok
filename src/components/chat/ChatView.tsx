@@ -498,6 +498,8 @@ const getStyles = (theme: GrafanaTheme2) => ({
     flexDirection: 'column',
     fontWeight: theme.typography.fontWeightMedium,
     lineHeight: 1.3,
+    // One line each, even in a phone's narrow floating window.
+    '& > span': { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   }),
   headerSub: css({
     fontSize: theme.typography.bodySmall.fontSize,

@@ -34,6 +34,7 @@ import {
   currentView,
   dashboardToOpen,
   goTo,
+  onDashboardPath,
 } from '../../assistant/clientTools';
 import { PageContext, contextForPrompt, contextFromLocation } from '../../assistant/context';
 import { systemPrompt } from '../../assistant/prompt';
@@ -559,7 +560,8 @@ export function useAssistant(opts: { trackPage: boolean }) {
           skill: skillInfo,
           availableSkills: extensions.skills,
           context: [...pageItems.map(formatItem), ...context],
-          canEditOpenDashboard: Boolean(mutationApi && clientNames.has('edit_dashboard')),
+          // The mutation API exists on every page; a dashboard is open only on a dashboard page.
+          canEditOpenDashboard: Boolean(mutationApi && clientNames.has('edit_dashboard') && onDashboardPath()),
           canSee: clientNames.has('look_at_dashboard'),
         });
         // Fixed part of every request; the conversation gets what's left.
@@ -647,7 +649,7 @@ export function useAssistant(opts: { trackPage: boolean }) {
         input,
         user,
         extensions,
-        canEdit: Boolean(mutationApi),
+        canEdit: Boolean(mutationApi) && onDashboardPath(),
         pageItems,
         userRules,
         toolDefs,

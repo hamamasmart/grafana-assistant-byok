@@ -730,7 +730,8 @@ const UNSAVED = 'Nothing is saved: the user reviews it and clicks Save.';
 
 // --- dashboards (Dashboard Mutation API: GET_SPEC / APPLY_SPEC) -------------
 
-function onDashboardPath(uid?: string): boolean {
+/** Whether a dashboard (or a new one) is the page open now. */
+export function onDashboardPath(uid?: string): boolean {
   const p = locationService.getLocation().pathname;
   return uid ? p.startsWith(`/d/${uid}`) : /^\/d\/|^\/dashboard\/new/.test(p);
 }
