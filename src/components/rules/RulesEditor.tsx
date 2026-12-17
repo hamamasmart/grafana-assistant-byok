@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { css, cx } from '@emotion/css';
 import { GrafanaTheme2 } from '@grafana/data';
 import { Button, IconButton, Stack, Switch, Text, TextArea, useStyles2 } from '@grafana/ui';
@@ -15,6 +15,8 @@ interface Props {
   saveLabel?: string;
   /** Extra controls next to the save button. */
   extra?: React.ReactNode;
+  /** Told about unsaved edits (the draft), or null when there are none; lets a page save them with its own button. */
+  onDraftChange?: (draft: Rule[] | null) => void;
   testId?: string;
 }
 
@@ -28,6 +30,7 @@ export function RulesEditor({
   saveLabel = 'Save',
   extra,
   testId,
+  onDraftChange,
 }: Props) {
   const styles = useStyles2(getStyles);
   const [draft, setDraft] = useState<Rule[]>(rules);
@@ -41,6 +44,7 @@ export function RulesEditor({
     }
   }
   const dirty = !sameRules(draft, rules);
+  useEffect(() => onDraftChange?.(dirty ? draft : null), [dirty, draft, onDraftChange]);
 
   if (readOnly) {
     const visible = rules.filter((r) => r.text.trim());

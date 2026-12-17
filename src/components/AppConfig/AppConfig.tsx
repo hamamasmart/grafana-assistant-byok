@@ -17,7 +17,7 @@ import {
   useStyles2,
 } from '@grafana/ui';
 import { PLUGIN_ID } from '../../constants';
-import { Rule, parseRules } from '../../assistant/rules';
+import { Rule, cleanRules, parseRules } from '../../assistant/rules';
 import { formatTokens, parseTokens } from '../../assistant/budget';
 import { RulesEditor } from '../rules/RulesEditor';
 import { saveOrgRules } from '../chat/SettingsPanel';
@@ -139,6 +139,7 @@ export default function AppConfig({ plugin }: AppConfigProps) {
   const [defaultModel, setDefaultModel] = useState(jsonData?.defaultModel ?? models[0]?.id);
   const [defaultEffort, setDefaultEffort] = useState(jsonData?.defaultEffort ?? 'low');
   const [orgRules, setOrgRules] = useState<Rule[]>(parseRules(jsonData?.orgRules));
+  const [orgDraft, setOrgDraft] = useState<Rule[] | null>(null);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   // Context windows detected from the provider, shown as placeholders.
   const [detected, setDetected] = useState<Record<string, { contextLength?: number; defaultContext?: number }>>({});
@@ -228,12 +229,17 @@ export default function AppConfig({ plugin }: AppConfigProps) {
           models: clean,
           defaultModel: clean.some((m) => m.id === defaultModel) ? defaultModel : clean[0].id,
           defaultEffort,
+          // Rules edited but not saved with their own button are saved too.
+          ...(orgDraft ? { orgRules: cleanRules(orgDraft) } : {}),
         },
         ...(apiKey ? { secureJsonData: { apiKey } } : {}),
       });
       if (apiKey) {
         setKeySet(true);
         setApiKey('');
+      }
+      if (orgDraft) {
+        setOrgRules(cleanRules(orgDraft));
       }
       setStatus({ ok: true, text: 'Saved. Open conversations pick up the changes after a page reload.' });
     } catch (e) {
@@ -406,6 +412,7 @@ export default function AppConfig({ plugin }: AppConfigProps) {
         <div className={styles.field}>
           <RulesEditor
             rules={orgRules}
+            onDraftChange={setOrgDraft}
             onSave={async (rules) => {
               await saveOrgRules(rules);
               setOrgRules(rules);
