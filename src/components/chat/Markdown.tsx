@@ -9,6 +9,9 @@ import { useStyles2 } from '@grafana/ui';
  * tables scroll horizontally, and links into Grafana navigate in place so the
  * side chat stays open.
  */
+/** Inline code in a table cell longer than this (a whole query) may wrap; shorter (IDs, units) stays on one line. */
+const LONG_CELL_CODE = 24;
+
 /** Adds a scroll wrapper to tables and a copy button to code blocks (after sanitizing). */
 function decorate(html: string, tableWrapClass: string, copyClass: string): string {
   const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -17,6 +20,11 @@ function decorate(html: string, tableWrapClass: string, copyClass: string): stri
     wrap.className = tableWrapClass;
     table.replaceWith(wrap);
     wrap.appendChild(table);
+  });
+  doc.body.querySelectorAll('td code').forEach((code) => {
+    if ((code.textContent ?? '').length > LONG_CELL_CODE) {
+      code.setAttribute('data-long', '');
+    }
   });
   doc.body.querySelectorAll('pre').forEach((pre) => {
     const button = doc.createElement('button');
@@ -178,6 +186,13 @@ const getStyles = (theme: GrafanaTheme2) => ({
       verticalAlign: 'top',
     },
     '& th, & td code': { whiteSpace: 'nowrap' },
+    // A whole query in a cell wraps instead of pushing the table off the panel.
+    '& td code[data-long]': {
+      whiteSpace: 'normal',
+      overflowWrap: 'anywhere',
+      direction: 'ltr',
+      unicodeBidi: 'isolate',
+    },
     '& td': { minWidth: '4em', maxWidth: '32em' },
     '& th': { background: theme.colors.background.secondary, fontWeight: theme.typography.fontWeightMedium },
     '& blockquote': {

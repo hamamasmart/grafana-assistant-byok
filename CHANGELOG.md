@@ -16,7 +16,7 @@ Fixes and polish from hands-on QA (Grafana 13.4, Prometheus and TestData, a Deep
 - **Conversations survive a reload.** The conversation on screen continues if it was used in the last 6 hours.
 - **Chat layout:**
   - Finished work shows as one compact line ("5 steps · thought for 3s") that expands.
-  - Wide tables wrap instead of scrolling sideways, and a long query in a sentence wraps instead of running off the panel.
+  - Wide tables wrap instead of scrolling sideways, and a long query in a sentence or a table cell wraps instead of running off the panel. Short code like IDs stays on one line.
   - The composer's pickers fit a narrow side panel, with the full value in a tooltip.
   - The full-page chat is titled instead of "Home". On a phone it no longer squeezes the chat beside the conversation list: the list opens from a Conversations button.
 - **Better results:**
