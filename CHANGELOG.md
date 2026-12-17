@@ -34,6 +34,7 @@ Fixes and polish from hands-on QA (Grafana 13.4, Prometheus and TestData, a Deep
 - **"Who am I" and snapshots answer for the user.** The Grafana LLM app's `user_info` and `list_snapshots` act as its service account: one described the service account, the other always listed no snapshots. Both now run as the signed-in user.
 - **Plugin skills are found when they're needed.** Skills from other plugins used to apply only when a conversation was opened with one attached. The prompt now lists them briefly, and the model loads one with `load_skill` when a request matches.
 - **Works when Grafana is reached at another address** (Tailscale, a reverse proxy, a LAN IP). The MCP connection used Grafana's configured root URL, so the side panel failed to load ("Extension failed to load"). It now connects through the page's own address. If the connection fails anyway, the chat still opens with a warning instead of crashing.
+- **A prompt on Grafana's home page**, like Grafana Cloud's: ask a question there and it continues in the side chat. It fills Grafana 13's `grafana/homepage/assistant/v1` slot, which Grafana offers only to the `grafana-assistant-app` plugin ID.
 - **On phones**, where Grafana hides the top bar's Assistant button, search (the command palette) now has an **Open Grafana Assistant** action. Before, the only way in was "Search with Grafana Assistant", which appears only when a search finds nothing.
 - **Small fixes:**
   - "Saved" confirmation for rules.

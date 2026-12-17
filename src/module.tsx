@@ -11,7 +11,10 @@ import type { StandalonePromptProps } from './sdk/ExposedComponents';
 const LazyApp = lazy(() => import('./components/App/App'));
 const LazySidebar = lazy(() => import('./sidebar/SidebarChat'));
 const LazyConfig = lazy(() => import('./components/AppConfig/AppConfig'));
-const LazyStandalonePrompt = lazy(() => import('./sdk/ExposedComponents').then((m) => ({ default: m.StandalonePrompt })));
+const LazyStandalonePrompt = lazy(() =>
+  import('./sdk/ExposedComponents').then((m) => ({ default: m.StandalonePrompt }))
+);
+const LazyHomePrompt = lazy(() => import('./sdk/ExposedComponents').then((m) => ({ default: m.HomePrompt })));
 const LazyGrotTopic = lazy(() => import('./sdk/ExposedComponents').then((m) => ({ default: m.GrotTopic })));
 
 // The SDK's inline generation (useInlineAssistant, AITextArea) looks up a
@@ -59,6 +62,17 @@ export const plugin = new AppPlugin<{}>()
     configure: () => ({}),
     onClick: (_event, helpers) => helpers.openSidebar(SIDEBAR_TITLE),
   })
+  // The prompt on Grafana's home page.
+  .addComponent({
+    targets: [PluginExtensionPoints.HomepageAssistant],
+    title: 'Home page prompt',
+    description: 'Ask the assistant from the home page',
+    component: () => (
+      <Suspense fallback={fallback}>
+        <LazyHomePrompt />
+      </Suspense>
+    ),
+  })
   // Search / command palette → open the side chat. Also the way in on phones,
   // where Grafana hides the top bar's Assistant button.
   .addLink({
@@ -78,7 +92,13 @@ export const plugin = new AppPlugin<{}>()
       const panel = helpers.context;
       const context: PageContext | undefined =
         panel?.dashboard?.uid !== undefined
-          ? { kind: 'panel', dashboardUid: panel.dashboard.uid, dashboardTitle: panel.dashboard.title, panelId: panel.id, panelTitle: panel.title }
+          ? {
+              kind: 'panel',
+              dashboardUid: panel.dashboard.uid,
+              dashboardTitle: panel.dashboard.title,
+              panelId: panel.id,
+              panelTitle: panel.title,
+            }
           : undefined;
       helpers.openSidebar(SIDEBAR_TITLE, { context });
     },

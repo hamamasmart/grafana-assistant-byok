@@ -3,12 +3,16 @@
 //  - grafana-assistant-app/grot-topic/v1 (Grafana Cloud "grots"; not available here)
 
 import React, { ReactNode, useState } from 'react';
-import { Alert } from '@grafana/ui';
+import { css } from '@emotion/css';
+import { GrafanaTheme2 } from '@grafana/data';
+import { openAssistant } from '@grafana/assistant';
+import { Alert, useStyles2 } from '@grafana/ui';
 import { Composer, Option } from '../components/chat/Composer';
 import { ChatContextItem, chipOf } from './contextItems';
 
 export interface StandalonePromptProps {
-  onSubmit: (prompt: string, contextItems: ChatContextItem[]) => void | Promise<void>;
+  /** `mode` is the mode picked in the prompt (an extra argument; Grafana core ignores it). */
+  onSubmit: (prompt: string, contextItems: ChatContextItem[], mode: string) => void | Promise<void>;
   placeholder?: string;
   hideModeSelector?: boolean;
   mode?: string;
@@ -39,7 +43,7 @@ export function StandalonePrompt(props: StandalonePromptProps) {
     setBusy(true);
     try {
       // A rejected promise keeps the text (core contract).
-      await props.onSubmit(prompt, items);
+      await props.onSubmit(prompt, items, mode);
       setValue('');
     } catch {
       // keep the prompt
@@ -57,7 +61,10 @@ export function StandalonePrompt(props: StandalonePromptProps) {
         disabled={false}
         chips={items.map((i) => {
           const c = chipOf(i);
-          return { ...c, onRemove: props.onHostContextItemRemove ? () => props.onHostContextItemRemove!(c.id) : undefined };
+          return {
+            ...c,
+            onRemove: props.onHostContextItemRemove ? () => props.onHostContextItemRemove!(c.id) : undefined,
+          };
         })}
         modes={props.hideModeSelector ? undefined : MODES}
         mode={mode}
@@ -70,6 +77,27 @@ export function StandalonePrompt(props: StandalonePromptProps) {
     </div>
   );
 }
+
+/**
+ * The prompt on Grafana's home page (extension point grafana/homepage/assistant/v1,
+ * which Grafana fills only from the grafana-assistant-app plugin ID). Sends the
+ * question to the side chat.
+ */
+export function HomePrompt() {
+  const styles = useStyles2(getHomeStyles);
+  return (
+    <StandalonePrompt
+      className={styles.home}
+      mode="assistant"
+      placeholder="Ask anything about your dashboards, alerts and data…"
+      onSubmit={(prompt, _items, mode) => openAssistant({ origin: 'grafana/homepage', prompt, mode, autoSend: true })}
+    />
+  );
+}
+
+const getHomeStyles = (theme: GrafanaTheme2) => ({
+  home: css({ width: '100%', marginBottom: theme.spacing(1) }),
+});
 
 export function GrotTopic(_props: { grotId?: string; topic?: number }) {
   return (
