@@ -9,6 +9,8 @@ Fixes and polish from hands-on QA (Grafana 13.4, Prometheus and TestData, a Deep
   - Model ID fields suggest the provider's models. Picking one fills the label, image support, reasoning and context size.
   - An ID the provider doesn't list gets a warning.
 - **Alert rule drafts no longer crash Grafana's form.** Queries are normalized: ref IDs, expression data source, and numeric time ranges, so `"1h"` becomes 3600. If the form still fails to open, the tool reports it instead of claiming success.
+- **Provisioned alert rules and contact points:** Grafana refuses changes to them from its editor. The assistant no longer opens a form the user can't save. It explains why, shows the change to make at the source, and offers an editable copy (Duplicate, or a new contact point).
+- **Save settings** on the configuration page also saves organization rules that were edited but not saved with their own button.
 - **Stopping an answer keeps it.** The partial answer and the tools that ran stay in the conversation, so a follow-up knows what happened.
 - **Conversations survive a reload.** The conversation on screen continues if it was used in the last 6 hours.
 - **Chat layout:**

@@ -631,17 +631,47 @@ export function ruleFormChanges(args: Record<string, unknown>, current?: Record<
   return out;
 }
 
-/** Grafana-managed contact points (receivers): title -> resource name (the edit URL's id). */
-async function receiverIdByTitle(title: string): Promise<string | undefined> {
+/** Grafana-managed contact points (receivers) by title: resource name (the edit URL's id) and provenance. */
+async function receiverByTitle(title: string): Promise<{ id: string; provenance?: string } | undefined> {
   try {
     const res = await fetch('/apis/notifications.alerting.grafana.app/v1beta1/namespaces/default/receivers', {
       credentials: 'same-origin',
     });
-    const body = (await res.json()) as { items?: Array<{ metadata?: { name?: string }; spec?: { title?: string } }> };
-    return body.items?.find((r) => r.spec?.title === title)?.metadata?.name;
+    const body = (await res.json()) as {
+      items?: Array<{ metadata?: { name?: string; annotations?: Record<string, string> }; spec?: { title?: string } }>;
+    };
+    const r = body.items?.find((i) => i.spec?.title === title);
+    return r?.metadata?.name
+      ? { id: r.metadata.name, provenance: r.metadata.annotations?.['grafana.com/provenance'] }
+      : undefined;
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Why an edit can't be saved in Grafana's editor when the thing is provisioned
+ * (Grafana answers "request affects resources created via provisioning API"), or
+ * undefined when it isn't. provenance: '' / 'none' = made in the UI.
+ */
+export function provisionedRefusal(
+  what: string,
+  provenance: string | undefined,
+  alternative: string
+): string | undefined {
+  if (!provenance || provenance === 'none') {
+    return undefined;
+  }
+  const source =
+    provenance === 'file'
+      ? 'a provisioning file'
+      : provenance === 'api'
+        ? 'the provisioning API (e.g. Terraform or a script)'
+        : `"${provenance}"`;
+  return (
+    `${what} is provisioned (by ${source}), so Grafana refuses changes saved from its editor; the form was not opened. ` +
+    `Tell the user, show the exact change to make where it is provisioned, and mention that ${alternative}`
+  );
 }
 
 /** "90m", "2h", "1d", "1w", "1h30m" -> milliseconds. */
@@ -1013,16 +1043,24 @@ function alertRuleTools(): ClientTool[] {
         if (typeof args.uid !== 'string' || !args.uid) {
           return fail('uid is required.');
         }
-        if (!(await navigate(`/alerting/${encodeURIComponent(args.uid)}/edit`, signal))) {
-          return fail(BLOCKED);
-        }
-        // The edit form doesn't carry the rule uid (13.4 leaves it empty): recognise it by
-        // the page and the rule's saved title, so the previous page's form is never filled.
         const saved = await fetch(`/api/v1/provisioning/alert-rules/${encodeURIComponent(args.uid)}`, {
           credentials: 'same-origin',
         })
           .then((r) => (r.ok ? r.json() : null))
           .catch(() => null);
+        const refused = provisionedRefusal(
+          `Alert rule "${saved?.title ?? args.uid}"`,
+          saved?.provenance,
+          "the rule page's More → Duplicate makes an editable copy (then the provisioned one should be removed at its source)."
+        );
+        if (refused) {
+          return fail(refused);
+        }
+        if (!(await navigate(`/alerting/${encodeURIComponent(args.uid)}/edit`, signal))) {
+          return fail(BLOCKED);
+        }
+        // The edit form doesn't carry the rule uid (13.4 leaves it empty): recognise it by
+        // the page and the rule's saved title, so the previous page's form is never filled.
         const isThisRule = (v: Args) =>
           isRuleForm(v) &&
           locationService.getLocation().pathname.includes(`/${args.uid}/edit`) &&
@@ -1090,9 +1128,11 @@ const INTEGRATIONS_ARG = {
 };
 
 function contactPointTools(): ClientTool[] {
+  const editPath = (id: string) =>
+    `/alerting/notifications/receivers/${encodeURIComponent(id)}/edit?alertmanager=grafana`;
   const openPath = async (name: string) => {
-    const id = await receiverIdByTitle(name);
-    return id ? `/alerting/notifications/receivers/${encodeURIComponent(id)}/edit?alertmanager=grafana` : null;
+    const r = await receiverByTitle(name);
+    return r ? editPath(r.id) : null;
   };
   return [
     tool(
@@ -1150,11 +1190,19 @@ function contactPointTools(): ClientTool[] {
       },
       ['name'],
       async (args, signal) => {
-        const path = await openPath(String(args.name ?? ''));
-        if (!path) {
+        const receiver = await receiverByTitle(String(args.name ?? ''));
+        if (!receiver) {
           return fail(`No contact point named "${args.name}". Check the names with alerting_manage_routing.`);
         }
-        if (!(await navigate(path, signal))) {
+        const refused = provisionedRefusal(
+          `Contact point "${args.name}"`,
+          receiver.provenance,
+          'a new contact point made in the UI (create_contact_point) can be edited freely.'
+        );
+        if (refused) {
+          return fail(refused);
+        }
+        if (!(await navigate(editPath(receiver.id), signal))) {
           return fail(BLOCKED);
         }
         const form = await waitForForm((v) => isContactPointForm(v) && v.name === args.name, signal);

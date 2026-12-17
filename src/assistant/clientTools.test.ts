@@ -9,6 +9,7 @@ import {
   mergeIntegrations,
   neutralThresholds,
   normalizeRuleQueries,
+  provisionedRefusal,
   silenceChanges,
   ruleFormChanges,
   safeGrafanaPath,
@@ -310,5 +311,20 @@ describe('client tools', () => {
     expect(q[2].refId).toBe('C');
     expect(q[2].relativeTimeRange).toEqual({ from: 3600, to: 0 });
     expect(q[3].relativeTimeRange).toEqual({ from: 600, to: 0 });
+  });
+});
+
+describe('provisionedRefusal', () => {
+  it('lets things made in the UI be edited', () => {
+    expect(provisionedRefusal('Alert rule "A"', undefined, 'x')).toBeUndefined();
+    expect(provisionedRefusal('Alert rule "A"', '', 'x')).toBeUndefined();
+    expect(provisionedRefusal('Alert rule "A"', 'none', 'x')).toBeUndefined();
+  });
+
+  it('refuses provisioned things, naming the source and the alternative', () => {
+    const api = provisionedRefusal('Alert rule "A"', 'api', 'Duplicate makes a copy.');
+    expect(api).toContain('Alert rule "A" is provisioned (by the provisioning API');
+    expect(api).toContain('Duplicate makes a copy.');
+    expect(provisionedRefusal('Contact point "B"', 'file', 'x')).toContain('by a provisioning file');
   });
 });
