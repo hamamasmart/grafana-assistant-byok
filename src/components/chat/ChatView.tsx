@@ -400,7 +400,38 @@ export function ChatView({ variant, request, presentation }: Props) {
 
   return (
     <div className={styles.page} data-testid={testIds.chat.container}>
-      <aside className={styles.pageHistory}>
+      {/* Narrow screens: the conversation list is a view of its own, opened from here. */}
+      <div className={styles.narrowBar}>
+        <Button
+          icon="history"
+          variant="secondary"
+          fill={view === 'history' ? 'solid' : 'outline'}
+          size="sm"
+          onClick={() => setView(view === 'history' ? 'chat' : 'history')}
+        >
+          Conversations
+        </Button>
+        <Button
+          icon="plus"
+          variant="secondary"
+          fill="outline"
+          size="sm"
+          onClick={() => {
+            store.newChat();
+            setView('chat');
+          }}
+          disabled={busy}
+        >
+          New
+        </Button>
+        <IconButton
+          name="cog"
+          tooltip="Rules and settings"
+          onClick={() => setView(view === 'settings' ? 'chat' : 'settings')}
+          className={cx(view === 'settings' && styles.activeButton)}
+        />
+      </div>
+      <aside className={cx(styles.pageHistory, view !== 'history' && styles.narrowHidden)}>
         <div>
           <Button
             icon="plus"
@@ -426,7 +457,7 @@ export function ChatView({ variant, request, presentation }: Props) {
           Rules and settings
         </Button>
       </aside>
-      <section className={styles.pageMain}>
+      <section className={cx(styles.pageMain, view === 'history' && styles.narrowHidden)}>
         <div className={styles.scrollWrap}>
           <div ref={scrollRef} className={styles.scroll} onScroll={onScroll}>
             <div className={styles.column}>
@@ -500,7 +531,13 @@ const getStyles = (theme: GrafanaTheme2) => ({
   composerSidebar: css({ padding: theme.spacing(1, 1.5, 1.5), flexShrink: 0 }),
   thread: css({ display: 'flex', flexDirection: 'column', gap: theme.spacing(3), minHeight: '100%' }),
   alert: css({ marginBottom: theme.spacing(2) }),
-  page: css({ display: 'flex', gap: theme.spacing(2), height: 'calc(100vh - 170px)', minHeight: 480 }),
+  page: css({
+    display: 'flex',
+    gap: theme.spacing(2),
+    height: 'calc(100vh - 170px)',
+    minHeight: 480,
+    [theme.breakpoints.down('md')]: { flexDirection: 'column', gap: theme.spacing(1), minHeight: 360 },
+  }),
   pageHistory: css({
     width: 260,
     flexShrink: 0,
@@ -509,7 +546,21 @@ const getStyles = (theme: GrafanaTheme2) => ({
     gap: theme.spacing(1),
     paddingInlineEnd: theme.spacing(2),
     borderInlineEnd: `1px solid ${theme.colors.border.weak}`,
+    [theme.breakpoints.down('md')]: {
+      width: '100%',
+      flex: 1,
+      minHeight: 0,
+      paddingInlineEnd: 0,
+      borderInlineEnd: 'none',
+      // The bar above has New conversation.
+      '& > div:first-child': { display: 'none' },
+    },
   }),
+  narrowBar: css({
+    display: 'none',
+    [theme.breakpoints.down('md')]: { display: 'flex', alignItems: 'center', gap: theme.spacing(1), flexShrink: 0 },
+  }),
+  narrowHidden: css({ [theme.breakpoints.down('md')]: { display: 'none' } }),
   pageHistoryList: css({ flex: 1, minHeight: 0, overflowY: 'auto' }),
   pageMain: css({ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }),
   column: css({
