@@ -23,6 +23,7 @@ Fixes and polish from hands-on QA (Grafana 13.4, Prometheus and TestData, a Deep
   - New stat and gauge panels get neutral thresholds instead of Grafana's default "red above 80".
   - The prompt asks for units and fitting thresholds.
   - Notes between tool calls are in the user's language.
+  - Asking for data that isn't there (logs without a logs data source) gets a direct answer, not a long hunt through metrics.
   - Viewers get one refused edit and an explanation, not repeated attempts.
 - **Panel images:** `get_panel_image` is offered only when the image renderer is installed and the model accepts images. MCP image results reach the model as images.
 - **Full browser storage no longer wipes the history.** Saving a conversation used to keep only that one and drop all the others. Now only the oldest are left out, as few as needed.
