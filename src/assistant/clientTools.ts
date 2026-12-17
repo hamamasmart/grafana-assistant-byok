@@ -499,6 +499,9 @@ async function fillAndKeep(
     current = find() ?? current;
     const values = current.getValues();
     if (Object.entries(changes).every(([k, v]) => same(values[k], v))) {
+      // Validate again with the final values: errors from a check that ran while
+      // the form was resetting (e.g. "Required." under filled silence matchers) go away.
+      await current.trigger?.();
       return true;
     }
   }
