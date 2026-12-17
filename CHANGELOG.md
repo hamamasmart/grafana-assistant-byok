@@ -31,6 +31,7 @@ Fixes and polish from hands-on QA (Grafana 13.4, Prometheus and TestData, a Deep
 - **Full browser storage no longer wipes the history.** Saving a conversation used to keep only that one and drop all the others. Now only the oldest are left out, as few as needed.
 - **Lighter on every Grafana page:** the plugin's entry file, which Grafana loads on every page, is 21 KB instead of 323 KB. The MCP client now loads with the chat.
 - **Filled forms don't show false errors.** A silence drafted by the assistant showed "Required." under its filled-in matchers. The form is now validated again once the values are final.
+- **"Who am I" and snapshots answer for the user.** The Grafana LLM app's `user_info` and `list_snapshots` act as its service account: one described the service account, the other always listed no snapshots. Both now run as the signed-in user.
 - **Small fixes:**
   - "Saved" confirmation for rules.
   - The settings link opens the Configuration tab.

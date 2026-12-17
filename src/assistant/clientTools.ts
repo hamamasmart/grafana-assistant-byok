@@ -2,7 +2,7 @@
 // live dashboard editing (Grafana's Dashboard Mutation API), dashboard
 // previews, and functions other plugins expose to the Assistant.
 
-import { getAppEvents, locationService } from '@grafana/runtime';
+import { config, getAppEvents, locationService } from '@grafana/runtime';
 import { PLUGIN_BASE_URL, SIDEBAR_TITLE, PLUGIN_ID } from '../constants';
 import { z } from 'zod';
 import { type ToolResult, truncate } from './agent';
@@ -1486,6 +1486,65 @@ function getCurrentTool(api: DashboardMutationAPI | undefined): ClientTool {
   );
 }
 
+// --- the user's own view -----------------------------------------------------
+// The Grafana LLM app's tools act as its service account (limited to the
+// user's permissions): its user_info describes the service account, and its
+// list_snapshots lists only snapshots that account made (none). These answer
+// as the signed-in user instead.
+
+function identityTools(): ClientTool[] {
+  return [
+    tool(
+      'user_info',
+      'Who the signed-in user is: login, name, email, organization and role, Grafana server admin or not.',
+      {},
+      [],
+      async () => {
+        const u = config.bootData.user;
+        return ok(
+          JSON.stringify({
+            login: u.login,
+            name: u.name,
+            email: u.email,
+            orgName: u.orgName,
+            orgRole: u.orgRole,
+            isGrafanaAdmin: u.isGrafanaAdmin,
+            timezone: u.timezone,
+          })
+        );
+      }
+    ),
+    tool(
+      'list_snapshots',
+      'List dashboard snapshots the user can see (name, key, creation and expiry). Read one with get_snapshot and its key.',
+      { query: { type: 'string', description: 'Filter by name.' }, limit: { type: 'number' } },
+      [],
+      async (args) => {
+        const params = new URLSearchParams({ limit: String(Number(args.limit) || 50) });
+        if (typeof args.query === 'string' && args.query) {
+          params.set('query', args.query);
+        }
+        const res = await fetch(`/api/dashboard/snapshots?${params}`, { credentials: 'same-origin' });
+        if (!res.ok) {
+          return fail(`Grafana answered ${res.status} listing snapshots.`);
+        }
+        const list = (await res.json()) as Array<Record<string, unknown>>;
+        return ok(
+          JSON.stringify(
+            list.map(({ name, key, created, expires, external, externalUrl }) => ({
+              name,
+              key,
+              created,
+              expires,
+              ...(external ? { externalUrl } : {}),
+            }))
+          )
+        );
+      }
+    ),
+  ];
+}
+
 function grafanaThingTools(env: ClientToolEnv): ClientTool[] {
   const typeOf = env.datasourceTypeOf ?? (() => undefined);
   return [
@@ -1495,5 +1554,6 @@ function grafanaThingTools(env: ClientToolEnv): ClientTool[] {
     ...contactPointTools(),
     ...silenceTools(),
     ...otherTools(typeOf),
+    ...identityTools(),
   ];
 }
