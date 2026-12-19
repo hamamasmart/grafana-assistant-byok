@@ -5,19 +5,19 @@ import { getBackendSrv } from '@grafana/runtime';
 import {
   Alert,
   Button,
+  Combobox,
   Field,
   FieldSet,
   IconButton,
   Input,
   InlineSwitch,
   SecretInput,
-  Select,
   Stack,
   Text,
   useStyles2,
 } from '@grafana/ui';
 import { PLUGIN_ID } from '../../constants';
-import { Rule, parseRules } from '../../assistant/rules';
+import { Rule, cleanRules, parseRules } from '../../assistant/rules';
 import { formatTokens, parseTokens } from '../../assistant/budget';
 import { RulesEditor } from '../rules/RulesEditor';
 import { saveOrgRules } from '../chat/SettingsPanel';
@@ -68,6 +68,50 @@ function TokenInput({
   );
 }
 
+/** A model the provider offers (from /provider/check). */
+interface ProviderModel {
+  id: string;
+  name?: string;
+  contextLength?: number;
+  vision: boolean;
+  reasoning: boolean;
+  promptPrice?: string;
+  completionPrice?: string;
+}
+
+interface CheckResult {
+  models?: ProviderModel[];
+  modelsError?: string;
+  modelOk?: boolean;
+  modelError?: string;
+}
+
+function checkProvider(body: { url?: string; apiKey?: string; model?: string }): Promise<CheckResult> {
+  return getBackendSrv().post(`/api/plugins/${PLUGIN_ID}/resources/provider/check`, body, { showErrorAlert: false });
+}
+
+/** "DeepSeek V4 · 1M context · $0.035 in / $0.22 out per M tokens · images" */
+function describeModel(m: ProviderModel): string {
+  return [
+    m.name,
+    m.contextLength ? `${formatTokens(m.contextLength)} context` : '',
+    m.promptPrice && m.completionPrice ? `$${m.promptPrice} in / $${m.completionPrice} out per M tokens` : '',
+    m.vision ? 'images' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** Placeholder of an automatic token count: "auto (128k)". */
+function autoText(tokens?: number): string {
+  return tokens && Number.isFinite(tokens) ? `auto (${formatTokens(tokens)})` : 'auto';
+}
+
+function errorText(e: unknown): string {
+  const data = (e as { data?: { error?: string; message?: string } })?.data;
+  return data?.error ?? data?.message ?? (e instanceof Error ? e.message : String(e));
+}
+
 interface JsonData {
   providerUrl?: string;
   models?: ModelRow[];
@@ -95,6 +139,7 @@ export default function AppConfig({ plugin }: AppConfigProps) {
   const [defaultModel, setDefaultModel] = useState(jsonData?.defaultModel ?? models[0]?.id);
   const [defaultEffort, setDefaultEffort] = useState(jsonData?.defaultEffort ?? 'low');
   const [orgRules, setOrgRules] = useState<Rule[]>(parseRules(jsonData?.orgRules));
+  const [orgDraft, setOrgDraft] = useState<Rule[] | null>(null);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   // Context windows detected from the provider, shown as placeholders.
   const [detected, setDetected] = useState<Record<string, { contextLength?: number; defaultContext?: number }>>({});
@@ -107,8 +152,61 @@ export default function AppConfig({ plugin }: AppConfigProps) {
       .catch(() => {});
   }, []);
 
+  // The provider's models: suggestions for model IDs, and their capabilities.
+  const [offered, setOffered] = useState<ProviderModel[]>([]);
+  const [check, setCheck] = useState<{ ok: boolean; text: string } | null>(null);
+  const [checking, setChecking] = useState(false);
+  useEffect(() => {
+    checkProvider({})
+      .then((r) => setOffered(r.models ?? []))
+      .catch(() => {});
+  }, []);
+  const offeredById = new Map(offered.map((m) => [m.id, m]));
+
+  const testConnection = async () => {
+    setChecking(true);
+    setCheck(null);
+    const model = models.find((m) => m.id === defaultModel)?.id ?? models.find((m) => m.id.trim())?.id;
+    try {
+      const r = await checkProvider({ url: providerUrl, apiKey: apiKey || undefined, model });
+      if (r.models) {
+        setOffered(r.models);
+      }
+      const problems = [r.modelsError, r.modelError && `${model}: ${r.modelError}`].filter(Boolean);
+      setCheck(
+        problems.length
+          ? { ok: false, text: problems.join('\n') }
+          : {
+              ok: true,
+              text: `The provider offers ${r.models?.length ?? 0} models${model ? `, and ${model} answered` : ''}.`,
+            }
+      );
+    } catch (e) {
+      setCheck({ ok: false, text: errorText(e) });
+    } finally {
+      setChecking(false);
+    }
+  };
+
   const updateModel = (i: number, patch: Partial<ModelRow>) =>
     setModels(models.map((m, j) => (i === j ? { ...m, ...patch } : m)));
+
+  /** A new model ID: fill in what the provider says about it. */
+  const changeModelId = (i: number, id: string) => {
+    const known = offeredById.get(id.trim());
+    const row = models[i];
+    updateModel(
+      i,
+      known
+        ? {
+            id,
+            label: row.label && row.label !== row.id ? row.label : (known.name ?? id),
+            reasoning: known.reasoning,
+            vision: known.vision,
+          }
+        : { id }
+    );
+  };
 
   const save = async () => {
     setStatus(null);
@@ -131,12 +229,17 @@ export default function AppConfig({ plugin }: AppConfigProps) {
           models: clean,
           defaultModel: clean.some((m) => m.id === defaultModel) ? defaultModel : clean[0].id,
           defaultEffort,
+          // Rules edited but not saved with their own button are saved too.
+          ...(orgDraft ? { orgRules: cleanRules(orgDraft) } : {}),
         },
         ...(apiKey ? { secureJsonData: { apiKey } } : {}),
       });
       if (apiKey) {
         setKeySet(true);
         setApiKey('');
+      }
+      if (orgDraft) {
+        setOrgRules(cleanRules(orgDraft));
       }
       setStatus({ ok: true, text: 'Saved. Open conversations pick up the changes after a page reload.' });
     } catch (e) {
@@ -167,6 +270,27 @@ export default function AppConfig({ plugin }: AppConfigProps) {
             placeholder="sk-or-…"
           />
         </Field>
+        <Stack direction="column" gap={1}>
+          <div>
+            <Button
+              variant="secondary"
+              icon={checking ? 'spinner' : 'heart-rate'}
+              disabled={checking}
+              onClick={testConnection}
+            >
+              Test connection
+            </Button>
+          </div>
+          {check && (
+            <Alert
+              title={check.ok ? 'The provider works' : 'The provider check failed'}
+              severity={check.ok ? 'success' : 'error'}
+              onRemove={() => setCheck(null)}
+            >
+              <div className={styles.preLine}>{check.text}</div>
+            </Alert>
+          )}
+        </Stack>
       </FieldSet>
 
       <FieldSet label="Models users can pick">
@@ -175,11 +299,26 @@ export default function AppConfig({ plugin }: AppConfigProps) {
             <div key={i} className={styles.modelCard}>
               <div className={styles.modelMain}>
                 <Field label="Model ID" className={styles.grow2}>
-                  <Input
-                    value={m.id}
-                    onChange={(e) => updateModel(i, { id: e.currentTarget.value })}
-                    placeholder="provider/model"
-                  />
+                  <>
+                    <Input
+                      value={m.id}
+                      list={offered.length ? 'provider-models' : undefined}
+                      onChange={(e) => changeModelId(i, e.currentTarget.value)}
+                      placeholder="provider/model"
+                    />
+                    {offeredById.has(m.id.trim()) ? (
+                      <div className={styles.hint}>{describeModel(offeredById.get(m.id.trim())!)}</div>
+                    ) : (
+                      m.id.trim() &&
+                      offered.length > 0 && (
+                        <div className={styles.hint}>
+                          <Text color="warning" variant="bodySmall">
+                            Not in the provider’s model list
+                          </Text>
+                        </div>
+                      )
+                    )}
+                  </>
                 </Field>
                 <Field label="Label" className={styles.grow1}>
                   <Input
@@ -200,18 +339,19 @@ export default function AppConfig({ plugin }: AppConfigProps) {
                   <TokenInput
                     value={m.contextLength}
                     onChange={(v) => updateModel(i, { contextLength: v })}
-                    placeholder={
-                      detected[m.id]?.contextLength ? `auto (${formatTokens(detected[m.id].contextLength!)})` : 'auto'
-                    }
+                    placeholder={autoText(detected[m.id]?.contextLength ?? offeredById.get(m.id.trim())?.contextLength)}
                   />
                 </Field>
                 <Field label="Default context" description="Users can pick another" className={styles.small}>
                   <TokenInput
                     value={m.defaultContext}
                     onChange={(v) => updateModel(i, { defaultContext: v })}
-                    placeholder={
-                      detected[m.id]?.defaultContext ? `auto (${formatTokens(detected[m.id].defaultContext!)})` : 'auto'
-                    }
+                    placeholder={autoText(
+                      detected[m.id]?.defaultContext ??
+                        (offeredById.get(m.id.trim())?.contextLength
+                          ? Math.min(offeredById.get(m.id.trim())!.contextLength!, 128000)
+                          : undefined)
+                    )}
                   />
                 </Field>
                 <Field label="Reasoning" description="Effort picker">
@@ -231,6 +371,13 @@ export default function AppConfig({ plugin }: AppConfigProps) {
               </div>
             </div>
           ))}
+          <datalist id="provider-models">
+            {offered.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </datalist>
           <div>
             <Button
               size="sm"
@@ -244,15 +391,15 @@ export default function AppConfig({ plugin }: AppConfigProps) {
         </div>
         <Stack gap={2}>
           <Field label="Default model">
-            <Select
+            <Combobox
               width={36}
               options={models.filter((m) => m.id).map((m) => ({ label: m.label || m.id, value: m.id }))}
               value={defaultModel}
-              onChange={(v) => setDefaultModel(v.value!)}
+              onChange={(v) => setDefaultModel(v.value)}
             />
           </Field>
           <Field label="Default reasoning effort">
-            <Select width={20} options={EFFORTS} value={defaultEffort} onChange={(v) => setDefaultEffort(v.value!)} />
+            <Combobox width={20} options={EFFORTS} value={defaultEffort} onChange={(v) => setDefaultEffort(v.value)} />
           </Field>
         </Stack>
       </FieldSet>
@@ -265,6 +412,7 @@ export default function AppConfig({ plugin }: AppConfigProps) {
         <div className={styles.field}>
           <RulesEditor
             rules={orgRules}
+            onDraftChange={setOrgDraft}
             onSave={async (rules) => {
               await saveOrgRules(rules);
               setOrgRules(rules);
@@ -293,6 +441,12 @@ export type { PluginMeta };
 const getStyles = (theme: GrafanaTheme2) => ({
   page: css({ display: 'flex', flexDirection: 'column', gap: theme.spacing(2), maxWidth: 900 }),
   field: css({ marginTop: theme.spacing(1) }),
+  hint: css({
+    marginTop: theme.spacing(0.5),
+    fontSize: theme.typography.bodySmall.fontSize,
+    color: theme.colors.text.secondary,
+  }),
+  preLine: css({ whiteSpace: 'pre-line', wordBreak: 'break-word' }),
   models: css({ display: 'flex', flexDirection: 'column', gap: theme.spacing(1), marginBottom: theme.spacing(2) }),
   modelCard: css({
     display: 'flex',

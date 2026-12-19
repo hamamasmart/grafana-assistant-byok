@@ -1,11 +1,9 @@
 import React, { Suspense, lazy } from 'react';
 import { AppPlugin, AppRootProps, PluginExtensionPanelContext, PluginExtensionPoints } from '@grafana/data';
-import { mcp } from '@grafana/llm';
 import { LoadingPlaceholder } from '@grafana/ui';
 import type { PageContext } from './assistant/context';
 import type { AppConfigProps } from './components/AppConfig/AppConfig';
 import { SIDEBAR_TITLE } from './constants';
-import pluginJson from './plugin.json';
 import { registerInlineAssistant } from './sdk/inline';
 import type { SidebarProps } from './sidebar/SidebarChat';
 import type { StandalonePromptProps } from './sdk/ExposedComponents';
@@ -13,7 +11,10 @@ import type { StandalonePromptProps } from './sdk/ExposedComponents';
 const LazyApp = lazy(() => import('./components/App/App'));
 const LazySidebar = lazy(() => import('./sidebar/SidebarChat'));
 const LazyConfig = lazy(() => import('./components/AppConfig/AppConfig'));
-const LazyStandalonePrompt = lazy(() => import('./sdk/ExposedComponents').then((m) => ({ default: m.StandalonePrompt })));
+const LazyStandalonePrompt = lazy(() =>
+  import('./sdk/ExposedComponents').then((m) => ({ default: m.StandalonePrompt }))
+);
+const LazyHomePrompt = lazy(() => import('./sdk/ExposedComponents').then((m) => ({ default: m.HomePrompt })));
 const LazyGrotTopic = lazy(() => import('./sdk/ExposedComponents').then((m) => ({ default: m.GrotTopic })));
 
 // The SDK's inline generation (useInlineAssistant, AITextArea) looks up a
@@ -22,15 +23,12 @@ registerInlineAssistant();
 
 const fallback = <LoadingPlaceholder text="" />;
 
-// The MCP client connects (over Grafana Live) to the Grafana LLM app's MCP
-// server, which provides the Grafana tools.
+// Keep this file's imports light: Grafana loads it on every page.
 function Root(props: AppRootProps) {
   return (
-    <mcp.MCPClientProvider appName={pluginJson.id} appVersion={pluginJson.info.version}>
-      <Suspense fallback={fallback}>
-        <LazyApp {...props} />
-      </Suspense>
-    </mcp.MCPClientProvider>
+    <Suspense fallback={fallback}>
+      <LazyApp {...props} />
+    </Suspense>
   );
 }
 
@@ -64,6 +62,26 @@ export const plugin = new AppPlugin<{}>()
     configure: () => ({}),
     onClick: (_event, helpers) => helpers.openSidebar(SIDEBAR_TITLE),
   })
+  // The prompt on Grafana's home page.
+  .addComponent({
+    targets: [PluginExtensionPoints.HomepageAssistant],
+    title: 'Home page prompt',
+    description: 'Ask the assistant from the home page',
+    component: () => (
+      <Suspense fallback={fallback}>
+        <LazyHomePrompt />
+      </Suspense>
+    ),
+  })
+  // Search / command palette → open the side chat. Also the way in on phones,
+  // where Grafana hides the top bar's Assistant button.
+  .addLink({
+    targets: [PluginExtensionPoints.CommandPalette],
+    title: 'Open Grafana Assistant',
+    description: 'Chat about dashboards and data',
+    icon: 'ai-sparkle',
+    onClick: (_event, helpers) => helpers.openSidebar(SIDEBAR_TITLE),
+  })
   // Panel menu → open the side chat about this panel.
   .addLink<PluginExtensionPanelContext>({
     targets: [PluginExtensionPoints.DashboardPanelMenu],
@@ -74,7 +92,13 @@ export const plugin = new AppPlugin<{}>()
       const panel = helpers.context;
       const context: PageContext | undefined =
         panel?.dashboard?.uid !== undefined
-          ? { kind: 'panel', dashboardUid: panel.dashboard.uid, dashboardTitle: panel.dashboard.title, panelId: panel.id, panelTitle: panel.title }
+          ? {
+              kind: 'panel',
+              dashboardUid: panel.dashboard.uid,
+              dashboardTitle: panel.dashboard.title,
+              panelId: panel.id,
+              panelTitle: panel.title,
+            }
           : undefined;
       helpers.openSidebar(SIDEBAR_TITLE, { context });
     },

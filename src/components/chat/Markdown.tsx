@@ -9,6 +9,9 @@ import { useStyles2 } from '@grafana/ui';
  * tables scroll horizontally, and links into Grafana navigate in place so the
  * side chat stays open.
  */
+/** Inline code in a table cell longer than this (a whole query) may wrap; shorter (IDs, units) stays on one line. */
+const LONG_CELL_CODE = 24;
+
 /** Adds a scroll wrapper to tables and a copy button to code blocks (after sanitizing). */
 function decorate(html: string, tableWrapClass: string, copyClass: string): string {
   const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -17,6 +20,11 @@ function decorate(html: string, tableWrapClass: string, copyClass: string): stri
     wrap.className = tableWrapClass;
     table.replaceWith(wrap);
     wrap.appendChild(table);
+  });
+  doc.body.querySelectorAll('td code').forEach((code) => {
+    if ((code.textContent ?? '').length > LONG_CELL_CODE) {
+      code.setAttribute('data-long', '');
+    }
   });
   doc.body.querySelectorAll('pre').forEach((pre) => {
     const button = doc.createElement('button');
@@ -36,7 +44,8 @@ function decorate(html: string, tableWrapClass: string, copyClass: string): stri
  */
 type ComponentMap = Record<string, React.ComponentType<Record<string, unknown>>>;
 
-const TAG = /<([A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+)((?:\s+[A-Za-z_][A-Za-z0-9_-]*=(?:"[^"]*"|'[^']*'|\{[^}]*\}))*)\s*\/>/g;
+const TAG =
+  /<([A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+)((?:\s+[A-Za-z_][A-Za-z0-9_-]*=(?:"[^"]*"|'[^']*'|\{[^}]*\}))*)\s*\/>/g;
 const ATTR = /([A-Za-z_][A-Za-z0-9_-]*)=(?:"([^"]*)"|'([^']*)'|\{([^}]*)\})/g;
 
 function parseAttrs(raw: string): Record<string, unknown> {
@@ -57,7 +66,10 @@ function parseAttrs(raw: string): Record<string, unknown> {
 }
 
 /** Splits text into Markdown and registered component tags (<namespace_Component prop="..."/>). */
-export function splitComponents(text: string, names: Set<string>): Array<{ md: string } | { name: string; props: Record<string, unknown> }> {
+export function splitComponents(
+  text: string,
+  names: Set<string>
+): Array<{ md: string } | { name: string; props: Record<string, unknown> }> {
   if (names.size === 0) {
     return [{ md: text }];
   }
@@ -138,6 +150,10 @@ const getStyles = (theme: GrafanaTheme2) => ({
       padding: '1px 4px',
       borderRadius: theme.shape.radius.default,
       background: theme.colors.background.secondary,
+      // A long query or metric name in a sentence breaks instead of running off the
+      // panel (Grafana's global styles keep code on one line).
+      whiteSpace: 'normal',
+      overflowWrap: 'anywhere',
     },
     '& pre': {
       position: 'relative',
@@ -151,16 +167,33 @@ const getStyles = (theme: GrafanaTheme2) => ({
       direction: 'ltr',
       textAlign: 'left',
     },
-    '& pre code': { padding: 0, background: 'none', fontSize: theme.typography.bodySmall.fontSize },
+    '& pre code': {
+      padding: 0,
+      background: 'none',
+      fontSize: theme.typography.bodySmall.fontSize,
+      whiteSpace: 'inherit',
+      overflowWrap: 'normal',
+    },
     '& a': { color: theme.colors.text.link },
     '& table': { borderCollapse: 'collapse', minWidth: '100%', fontSize: theme.typography.bodySmall.fontSize },
-    // Cells stay on one line; wide tables scroll sideways in their wrapper.
+    // Prose in cells wraps (break-word never splits a word, so columns keep at
+    // least their longest word); headers and code stay on one line, and
+    // tables wider than that scroll sideways in their wrapper.
     '& th, & td': {
       border: `1px solid ${theme.colors.border.weak}`,
       padding: theme.spacing(0.5, 1),
       textAlign: 'start',
-      whiteSpace: 'nowrap',
+      verticalAlign: 'top',
     },
+    '& th, & td code': { whiteSpace: 'nowrap' },
+    // A whole query in a cell wraps instead of pushing the table off the panel.
+    '& td code[data-long]': {
+      whiteSpace: 'normal',
+      overflowWrap: 'anywhere',
+      direction: 'ltr',
+      unicodeBidi: 'isolate',
+    },
+    '& td': { minWidth: '4em', maxWidth: '32em' },
     '& th': { background: theme.colors.background.secondary, fontWeight: theme.typography.fontWeightMedium },
     '& blockquote': {
       margin: theme.spacing(1, 0),

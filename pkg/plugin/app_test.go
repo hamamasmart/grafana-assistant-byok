@@ -209,8 +209,61 @@ func TestModelContextSizes(t *testing.T) {
 	for _, m := range cfg.Models {
 		got[m.ID] = [2]int{m.ContextLength, m.DefaultContext}
 	}
-	assert.Equal(t, [2]int{1000000, 131072}, got["big"], "detected window, default capped at 128k")
+	assert.Equal(t, [2]int{1000000, 128000}, got["big"], "detected window, default capped at 128k")
 	assert.Equal(t, [2]int{32768, 32768}, got["small"], "a default above the window is clamped")
 	assert.Equal(t, [2]int{200000, 50000}, got["set"], "admin values win")
 	assert.Equal(t, [2]int{65536, 65536}, got["unknown"], "fallback when nobody knows")
+}
+
+func TestProviderCheck(t *testing.T) {
+	var auth []string
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth = append(auth, r.Header.Get("Authorization"))
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"b/vision","name":"B","context_length":1000,"architecture":{"input_modalities":["text","image"]},"supported_parameters":["reasoning","tools"],"pricing":{"prompt":"0.00000022","completion":"0.000001"}},{"id":"a/text"}]}`)
+		case "/v1/chat/completions":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["model"] != "b/vision" {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"error":{"message":"not a valid model ID"}}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"OK"}}]}`)
+		}
+	}))
+	defer provider.Close()
+	a := newTestApp(t, `{"providerUrl":"`+provider.URL+`/v1"}`, "saved")
+	admin := &backend.User{Login: "x", Role: "Admin"}
+
+	assert.Equal(t, http.StatusForbidden, call(t, a, http.MethodPost, "/provider/check", `{}`, &backend.User{Role: "Editor"}).Code)
+
+	var out struct {
+		Models     []providerModel `json:"models"`
+		ModelOk    bool            `json:"modelOk"`
+		ModelError string          `json:"modelError"`
+	}
+	rec := call(t, a, http.MethodPost, "/provider/check", `{"model":"b/vision"}`, admin)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	require.Len(t, out.Models, 2)
+	assert.Equal(t, "a/text", out.Models[0].ID, "sorted by ID")
+	assert.Equal(t, providerModel{ID: "b/vision", Name: "B", ContextLength: 1000, Vision: true, Reasoning: true, PromptPrice: "0.22", CompletionPrice: "1"}, out.Models[1])
+	assert.True(t, out.ModelOk)
+	assert.Equal(t, []string{"Bearer saved", "Bearer saved"}, auth)
+
+	rec = call(t, a, http.MethodPost, "/provider/check", `{"model":"nope","apiKey":"new"}`, admin)
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	assert.Contains(t, out.ModelError, "not a valid model ID")
+	assert.Equal(t, "Bearer new", auth[len(auth)-1])
+
+	// The saved key is never sent to another URL.
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Empty(t, r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer other.Close()
+	rec = call(t, a, http.MethodPost, "/provider/check", `{"url":"`+other.URL+`"}`, admin)
+	assert.Contains(t, rec.Body.String(), "modelsError")
 }

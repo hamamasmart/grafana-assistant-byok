@@ -110,3 +110,47 @@ describe('withoutImages', () => {
     expect(out.exchanges[0].steps[0]).toMatchObject({ result: 'ok' });
   });
 });
+
+/** Throws like a full localStorage when a value is longer than `limit` characters. */
+class SmallStorage extends MemoryStorage {
+  constructor(private limit: number) {
+    super();
+  }
+  setItem(k: string, v: string) {
+    if (v.length > this.limit) {
+      throw new DOMException('quota', 'QuotaExceededError');
+    }
+    super.setItem(k, v);
+  }
+}
+
+describe('storage when full', () => {
+  const big = (title: string, updatedAt: number) => ({
+    ...withExchange(title, updatedAt),
+    messages: [{ role: 'user' as const, content: 'x'.repeat(1000) }],
+  });
+
+  it('leaves out the oldest conversations, not all of them', () => {
+    const s = new SmallStorage(3500) as unknown as Storage;
+    for (let i = 1; i <= 5; i++) {
+      saveConversation('alice', big(`c${i}`, i), s);
+    }
+    const titles = loadConversations('alice', s).map((c) => c.title);
+    expect(titles[0]).toBe('c5');
+    expect(titles.length).toBeGreaterThan(1);
+    expect(titles).not.toContain('c1');
+  });
+
+  it('keeps the conversation being saved even if it is older', () => {
+    const s = new SmallStorage(2500) as unknown as Storage;
+    saveConversation('alice', big('new', 10), s);
+    saveConversation('alice', big('newer', 11), s);
+    saveConversation('alice', big('old', 1), s);
+    expect(loadConversations('alice', s).map((c) => c.title)).toContain('old');
+  });
+
+  it("doesn't throw when even one conversation doesn't fit", () => {
+    const s = new SmallStorage(10) as unknown as Storage;
+    expect(saveConversation('alice', big('huge', 1), s).map((c) => c.title)).toEqual(['huge']);
+  });
+});

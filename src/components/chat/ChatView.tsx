@@ -6,6 +6,7 @@ import { Alert, Button, Icon, IconButton, useStyles2 } from '@grafana/ui';
 import { contextIcon, contextLabel } from '../../assistant/context';
 import { DISPLAY_NAME, PLUGIN_BASE_URL } from '../../constants';
 import { chipOf } from '../../sdk/contextItems';
+import { findSkill, starterFits } from '../../sdk/extensions';
 import type { OpenRequest } from '../../state/chatStore';
 import { testIds } from '../testIds';
 import { Chip, Composer, Option } from './Composer';
@@ -16,6 +17,16 @@ import { ExchangeView } from './Messages';
 import { SettingsPanel } from './SettingsPanel';
 import { resetAssistantCaches, useAssistant } from './useAssistant';
 import { Welcome } from './Welcome';
+
+/** The current Grafana route's path, kept up to date. */
+function usePathname(): string {
+  const [pathname, setPathname] = useState(() => locationService.getLocation().pathname);
+  useEffect(() => {
+    const sub = locationService.getLocationObservable().subscribe((l) => setPathname(l.pathname));
+    return () => sub.unsubscribe();
+  }, []);
+  return pathname;
+}
 
 interface ExtensionSidebarApi {
   canFloat(): boolean;
@@ -45,6 +56,7 @@ const EFFORT_LABELS: Record<string, { label: string; description: string }> = {
 
 export function ChatView({ variant, request, presentation }: Props) {
   const styles = useStyles2(getStyles);
+  const pathname = usePathname();
   const sidebar = variant === 'sidebar';
   const a = useAssistant({ trackPage: sidebar });
   const { store, state, health, ready } = a;
@@ -139,6 +151,8 @@ export function ChatView({ variant, request, presentation }: Props) {
       }))
     : [];
 
+  const skillInfo = findSkill(a.extensions.skills, state.skill);
+  const skillFound = Boolean(skillInfo);
   const chips: Chip[] = [
     ...(sidebar && state.context
       ? [
@@ -159,9 +173,11 @@ export function ChatView({ variant, request, presentation }: Props) {
       ? [
           {
             id: 'skill',
-            label: `/${state.skill}`,
-            icon: 'book-open',
-            title: 'Skill',
+            label: skillInfo ? `/${skillInfo.localId ?? skillInfo.title}` : `/${state.skill} (not found)`,
+            icon: skillFound ? 'book-open' : 'exclamation-triangle',
+            title: skillFound
+              ? `Skill “${skillInfo!.title}”: ${skillInfo!.description}`
+              : 'No installed plugin provides this skill, so it adds nothing. Remove it or send without it.',
             onRemove: () => store.setSkill(undefined),
           },
         ]
@@ -191,7 +207,7 @@ export function ChatView({ variant, request, presentation }: Props) {
           userName={a.userName}
           context={state.context}
           questions={a.questions}
-          starters={a.extensions.starters}
+          starters={a.extensions.starters.filter((st) => starterFits(st, pathname))}
           onPick={(text, context) => {
             if (context?.length) {
               store.attach(context);
@@ -286,7 +302,6 @@ export function ChatView({ variant, request, presentation }: Props) {
 
   const settings = (
     <SettingsPanel
-      key={JSON.stringify([a.userRules, a.config?.orgRules ?? []])}
       userRules={a.userRules}
       onSaveUserRules={a.saveUserRules}
       orgRules={a.config?.orgRules ?? []}
@@ -385,7 +400,38 @@ export function ChatView({ variant, request, presentation }: Props) {
 
   return (
     <div className={styles.page} data-testid={testIds.chat.container}>
-      <aside className={styles.pageHistory}>
+      {/* Narrow screens: the conversation list is a view of its own, opened from here. */}
+      <div className={styles.narrowBar}>
+        <Button
+          icon="history"
+          variant="secondary"
+          fill={view === 'history' ? 'solid' : 'outline'}
+          size="sm"
+          onClick={() => setView(view === 'history' ? 'chat' : 'history')}
+        >
+          Conversations
+        </Button>
+        <Button
+          icon="plus"
+          variant="secondary"
+          fill="outline"
+          size="sm"
+          onClick={() => {
+            store.newChat();
+            setView('chat');
+          }}
+          disabled={busy}
+        >
+          New
+        </Button>
+        <IconButton
+          name="cog"
+          tooltip="Rules and settings"
+          onClick={() => setView(view === 'settings' ? 'chat' : 'settings')}
+          className={cx(view === 'settings' && styles.activeButton)}
+        />
+      </div>
+      <aside className={cx(styles.pageHistory, view !== 'history' && styles.narrowHidden)}>
         <div>
           <Button
             icon="plus"
@@ -411,7 +457,7 @@ export function ChatView({ variant, request, presentation }: Props) {
           Rules and settings
         </Button>
       </aside>
-      <section className={styles.pageMain}>
+      <section className={cx(styles.pageMain, view === 'history' && styles.narrowHidden)}>
         <div className={styles.scrollWrap}>
           <div ref={scrollRef} className={styles.scroll} onScroll={onScroll}>
             <div className={styles.column}>
@@ -452,6 +498,8 @@ const getStyles = (theme: GrafanaTheme2) => ({
     flexDirection: 'column',
     fontWeight: theme.typography.fontWeightMedium,
     lineHeight: 1.3,
+    // One line each, even in a phone's narrow floating window.
+    '& > span': { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   }),
   headerSub: css({
     fontSize: theme.typography.bodySmall.fontSize,
@@ -485,7 +533,13 @@ const getStyles = (theme: GrafanaTheme2) => ({
   composerSidebar: css({ padding: theme.spacing(1, 1.5, 1.5), flexShrink: 0 }),
   thread: css({ display: 'flex', flexDirection: 'column', gap: theme.spacing(3), minHeight: '100%' }),
   alert: css({ marginBottom: theme.spacing(2) }),
-  page: css({ display: 'flex', gap: theme.spacing(2), height: 'calc(100vh - 170px)', minHeight: 480 }),
+  page: css({
+    display: 'flex',
+    gap: theme.spacing(2),
+    height: 'calc(100vh - 170px)',
+    minHeight: 480,
+    [theme.breakpoints.down('md')]: { flexDirection: 'column', gap: theme.spacing(1), minHeight: 360 },
+  }),
   pageHistory: css({
     width: 260,
     flexShrink: 0,
@@ -494,7 +548,21 @@ const getStyles = (theme: GrafanaTheme2) => ({
     gap: theme.spacing(1),
     paddingInlineEnd: theme.spacing(2),
     borderInlineEnd: `1px solid ${theme.colors.border.weak}`,
+    [theme.breakpoints.down('md')]: {
+      width: '100%',
+      flex: 1,
+      minHeight: 0,
+      paddingInlineEnd: 0,
+      borderInlineEnd: 'none',
+      // The bar above has New conversation.
+      '& > div:first-child': { display: 'none' },
+    },
   }),
+  narrowBar: css({
+    display: 'none',
+    [theme.breakpoints.down('md')]: { display: 'flex', alignItems: 'center', gap: theme.spacing(1), flexShrink: 0 },
+  }),
+  narrowHidden: css({ [theme.breakpoints.down('md')]: { display: 'none' } }),
   pageHistoryList: css({ flex: 1, minHeight: 0, overflowY: 'auto' }),
   pageMain: css({ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }),
   column: css({

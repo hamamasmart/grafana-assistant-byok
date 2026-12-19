@@ -60,9 +60,10 @@ What's implemented, and what only exists in Grafana Cloud, is listed in [`docs/c
 ```sh
 GF_PLUGINS_PREINSTALL_SYNC=grafana-assistant-app@<version>@https://github.com/hamamasmart/grafana-assistant-byok/releases/download/v<version>/grafana-assistant-app-<version>.zip,grafana-llm-app@<version>@<zip URL>
 GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=grafana-assistant-app,grafana-llm-app
-# The LLM app's MCP tools run as a managed service account:
+# The LLM app's MCP tools run as a managed service account; the second toggle lets the chat
+# open as a floating window (as in Grafana Cloud, and on phones) instead of a docked panel:
 GF_AUTH_MANAGED_SERVICE_ACCOUNTS_ENABLED=true
-GF_FEATURE_TOGGLES_ENABLE=externalServiceAccounts
+GF_FEATURE_TOGGLES_ENABLE=externalServiceAccounts,grafana.extensionSidebarFloating
 # Recommended: don't let the plugin catalog "update" this plugin to Grafana Labs' proprietary one,
 # which has the same ID:
 GF_PLUGINS_PLUGIN_ADMIN_ENABLED=false

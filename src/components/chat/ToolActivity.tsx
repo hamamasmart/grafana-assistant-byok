@@ -7,6 +7,12 @@ import { parseArguments } from '../../assistant/stream';
 
 type ToolStep = Extract<Step, { kind: 'tool' }>;
 
+/** One row of an activity block: a tool call, or the model's thinking before it. */
+export type ActivityItem = ToolStep | { kind: 'thinking'; text: string; durationMs?: number; live: boolean };
+
+/** Finished activity with more rows than this starts collapsed to one summary line. */
+const COLLAPSE_OVER = 3;
+
 const LABELS: Record<string, string> = {
   search_dashboards: 'Searched dashboards',
   search_folders: 'Searched folders',
@@ -46,6 +52,34 @@ const LABELS: Record<string, string> = {
   create_annotation: 'Added annotation',
   generate_deeplink: 'Created link',
   search_docs: 'Searched Grafana docs',
+  query_prometheus: 'Queried Prometheus',
+  query_prometheus_histogram: 'Queried a Prometheus histogram',
+  list_prometheus_metric_names: 'Listed metrics',
+  list_prometheus_metric_metadata: 'Read metric metadata',
+  list_prometheus_label_names: 'Listed labels',
+  list_prometheus_label_values: 'Listed label values',
+  query_loki_logs: 'Queried Loki logs',
+  query_loki_stats: 'Read Loki stats',
+  query_loki_patterns: 'Read log patterns',
+  list_loki_label_names: 'Listed log labels',
+  list_loki_label_values: 'Listed log label values',
+  analyze_loki_labels: 'Analyzed log labels',
+  search_tempo_traces: 'Searched traces',
+  get_tempo_trace: 'Read trace',
+  query_tempo_metrics: 'Queried trace metrics',
+  query_elasticsearch: 'Queried Elasticsearch',
+  query_cloudwatch: 'Queried CloudWatch',
+  query_cloudwatch_logs: 'Queried CloudWatch logs',
+  query_pyroscope: 'Queried profiles',
+  check_datasources_health: 'Checked data source health',
+  list_dashboard_versions: 'Listed dashboard versions',
+  get_panel_image: 'Rendered panel',
+  get_query_examples: 'Read query examples',
+  alerting_silences_read: 'Read silences',
+  alerting_manage_routing: 'Read notification routing',
+  list_teams: 'Listed teams',
+  list_users_by_org: 'Listed users',
+  user_info: 'Read user info',
   get_doc: 'Read Grafana docs',
 };
 
@@ -57,7 +91,20 @@ function humanize(name: string) {
 /** A short hint of what the call was about (query, table, search term). */
 function detail(step: ToolStep): string {
   const args = parseArguments(step.args);
-  const v = args.query ?? args.table ?? args.title ?? args.uid ?? args.name ?? args.panel;
+  const v =
+    args.expr ??
+    args.logql ??
+    args.queryString ??
+    args.query ??
+    args.table ??
+    args.title ??
+    args.metric ??
+    args.labelName ??
+    args.jsonPath ??
+    args.uid ??
+    args.datasourceUid ??
+    args.name ??
+    args.panel;
   if (typeof v !== 'string' || !v) {
     return '';
   }
@@ -117,14 +164,84 @@ function ToolRow({ step }: { step: ToolStep }) {
   );
 }
 
-/** Consecutive tool calls, shown as one compact block. */
-export function ToolActivity({ steps }: { steps: ToolStep[] }) {
+function ThinkingRow({ item }: { item: Extract<ActivityItem, { kind: 'thinking' }> }) {
   const styles = useStyles2(getStyles);
+  const [open, setOpen] = useState(false);
+  const seconds = item.durationMs ? Math.max(1, Math.round(item.durationMs / 1000)) : undefined;
+  return (
+    <div className={styles.row}>
+      <button type="button" className={styles.header} onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span className={styles.status}>
+          <Icon name="brain" size="sm" />
+        </span>
+        <span className={cx(styles.thinkingLabel, item.live && styles.live)}>
+          {item.live ? 'Thinking…' : seconds ? `Thought for ${seconds}s` : 'Thought'}
+        </span>
+        <Icon name={open ? 'angle-up' : 'angle-down'} size="sm" className={styles.chevron} />
+      </button>
+      {open && (
+        <div className={styles.details}>
+          <div className={styles.thinkingText} dir="auto">
+            {item.text}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** "Read alert rules, Queried Prometheus and 3 more" */
+function summary(tools: ToolStep[]): string {
+  const names = Array.from(new Set(tools.map((t) => LABELS[t.name] ?? humanize(t.name))));
+  if (names.length <= 2) {
+    return names.join(', ');
+  }
+  return `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`;
+}
+
+/**
+ * The work between two pieces of answer text: thinking and tool calls, in
+ * one block. Once the answer is done, long activity collapses to one line.
+ */
+export function ToolActivity({ items, streaming }: { items: ActivityItem[]; streaming: boolean }) {
+  const styles = useStyles2(getStyles);
+  const [expanded, setExpanded] = useState<boolean | null>(null);
+  const tools = items.filter((i): i is ToolStep => i.kind === 'tool');
+  const collapsible = !streaming && items.length > COLLAPSE_OVER && tools.length > 0;
+  const open = !collapsible || (expanded ?? false);
+  const failed = tools.filter((t) => t.status === 'error').length;
+  const thoughtMs = items.reduce((n, i) => n + (i.kind === 'thinking' ? (i.durationMs ?? 0) : 0), 0);
   return (
     <div className={styles.block}>
-      {steps.map((s, i) => (
-        <ToolRow key={s.id || i} step={s} />
-      ))}
+      {collapsible && (
+        <div className={styles.row}>
+          <button
+            type="button"
+            className={cx(styles.header, styles.summary)}
+            onClick={() => setExpanded(!open)}
+            aria-expanded={open}
+          >
+            <span className={styles.status}>
+              {failed ? (
+                <Icon name="exclamation-triangle" className={styles.error} size="sm" />
+              ) : (
+                <Icon name="check" className={styles.done} size="sm" />
+              )}
+            </span>
+            <span className={styles.label}>
+              {tools.length} {tools.length === 1 ? 'step' : 'steps'}
+              {thoughtMs >= 1000 ? ` · thought for ${Math.round(thoughtMs / 1000)}s` : ''}
+              {failed ? ` · ${failed} failed` : ''}
+            </span>
+            <span className={styles.hint}>{summary(tools)}</span>
+            <Icon name={open ? 'angle-up' : 'angle-down'} size="sm" className={styles.chevron} />
+          </button>
+        </div>
+      )}
+      {open &&
+        items.map((item, i) =>
+          item.kind === 'tool' ? <ToolRow key={item.id || i} step={item} /> : <ThinkingRow key={`t${i}`} item={item} />
+        )}
     </div>
   );
 }
@@ -155,6 +272,16 @@ const getStyles = (theme: GrafanaTheme2) => ({
   done: css({ color: theme.colors.success.text }),
   error: css({ color: theme.colors.warning.text }),
   label: css({ color: theme.colors.text.primary, flexShrink: 0 }),
+  summary: css({ padding: theme.spacing(0.75, 1) }),
+  thinkingLabel: css({ flexShrink: 0 }),
+  live: css({ color: theme.colors.text.primary, fontStyle: 'italic' }),
+  thinkingText: css({
+    whiteSpace: 'pre-wrap',
+    maxHeight: 240,
+    overflowY: 'auto',
+    fontSize: theme.typography.bodySmall.fontSize,
+    color: theme.colors.text.secondary,
+  }),
   shotLink: css({ display: 'block', padding: theme.spacing(0, 1, 1, 4) }),
   shot: css({
     display: 'block',

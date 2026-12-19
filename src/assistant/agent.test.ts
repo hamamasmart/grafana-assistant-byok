@@ -1,4 +1,4 @@
-import { AgentDeps, ChatMessage, MAX_TOOL_ROUNDS, Step, runAgent, truncate } from './agent';
+import { AgentDeps, ChatMessage, MAX_TOOL_ROUNDS, STOPPED_NOTE, Step, StoppedError, runAgent, truncate } from './agent';
 import { AssistantTurn } from './stream';
 
 const text = (content: string, reasoning = ''): AssistantTurn => ({ content, reasoning, toolCalls: [] });
@@ -144,7 +144,12 @@ describe('runAgent', () => {
       controller.abort();
       throw new Error('aborted');
     });
-    await expect(runAgent(user, d, () => {}, controller.signal)).rejects.toThrow('aborted');
+    const stopped = await runAgent(user, d, () => {}, controller.signal).catch((e) => e);
+    expect(stopped).toBeInstanceOf(StoppedError);
+    // The call that didn't run gets a result, so the history stays valid.
+    expect(stopped.added.map((m: ChatMessage) => m.role)).toEqual(['assistant', 'tool', 'assistant']);
+    expect(stopped.added[1]).toMatchObject({ role: 'tool', tool_call_id: 'c1' });
+    expect(stopped.added[2].content).toBe(STOPPED_NOTE);
   });
 
   it('shows thinking before the answer, sums usage and reports tool results', async () => {

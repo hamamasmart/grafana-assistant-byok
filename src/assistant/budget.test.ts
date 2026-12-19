@@ -92,6 +92,9 @@ describe('context budget', () => {
     expect(parseTokens('abc')).toBeNaN();
     expect(contextOptions(163840)).toEqual([8000, 16000, 32000, 64000, 128000, 163840]);
     expect(contextOptions(1_048_576)).toEqual([8000, 16000, 32000, 64000, 128000, 256000, 512000, 1_048_576]);
+    expect(contextOptions(1_048_576, 100_000)).toEqual([
+      8000, 16000, 32000, 64000, 100_000, 128000, 256000, 512000, 1_048_576,
+    ]);
     expect(contextOptions(128000)).toEqual([8000, 16000, 32000, 64000, 128000]);
   });
 });

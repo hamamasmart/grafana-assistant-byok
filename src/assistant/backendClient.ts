@@ -4,7 +4,7 @@
 
 import { getBackendSrv } from '@grafana/runtime';
 import { lastValueFrom } from 'rxjs';
-import { PLUGIN_ID } from '../constants';
+import { PLUGIN_ID, grafanaPath } from '../constants';
 import { Rule, parseRules } from './rules';
 import { AssistantTurn, SSEParser, applyChunk, emptyTurn } from './stream';
 
@@ -57,7 +57,7 @@ export async function streamCompletion(
   signal: AbortSignal
 ): Promise<AssistantTurn> {
   const started = performance.now();
-  const res = await fetch(`${BASE}/chat/completions`, {
+  const res = await fetch(grafanaPath(`${BASE}/chat/completions`), {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
@@ -75,7 +75,8 @@ export async function streamCompletion(
     try {
       const body = await res.json();
       const detail = body?.detail?.error?.message ?? body?.detail?.message;
-      message = [body?.error, detail].filter(Boolean).join(': ') || message;
+      const error = typeof body?.error === 'string' ? body.error.replace(/\.?$/, '.') : '';
+      message = [error, detail && `Provider’s message: ${detail}`].filter(Boolean).join(' ') || message;
     } catch {
       // keep the status message
     }

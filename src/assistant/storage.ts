@@ -81,13 +81,22 @@ export function saveConversation(
   const others = loadConversations(login, storage).filter((c) => c.id !== conversation.id);
   const list = conversation.exchanges.length ? [conversation, ...others] : others;
   const trimmed = list.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_CONVERSATIONS);
-  try {
-    storage.setItem(key(login), JSON.stringify(trimmed));
-  } catch {
-    // Storage full: keep only this conversation.
-    storage.setItem(key(login), JSON.stringify(conversation.exchanges.length ? [conversation] : []));
+  // Storage full (the quota is shared with Grafana): leave out the oldest
+  // conversations, one at a time, never the one being saved.
+  const keep = conversation.exchanges.length
+    ? [conversation, ...trimmed.filter((c) => c.id !== conversation.id)]
+    : trimmed;
+  for (let n = keep.length; n >= 1; n--) {
+    const fits = keep.slice(0, n);
+    try {
+      storage.setItem(key(login), JSON.stringify(fits));
+      return fits.sort((a, b) => b.updatedAt - a.updatedAt);
+    } catch {
+      // try with one fewer
+    }
   }
-  return trimmed;
+  // Even this conversation alone doesn't fit: it lives on in memory until the page closes.
+  return keep;
 }
 
 export function deleteConversation(login: string, id: string, storage: Storage = window.localStorage): Conversation[] {

@@ -5,7 +5,8 @@ import { createRequire } from 'node:module';
 const require = createRequire(new URL('../package.json', import.meta.url));
 const { chromium } = require('playwright');
 
-const [version, ds, dash, rule, silence] = process.argv.slice(2);
+const [version, ds, dash, rule, silence, provisioned] = process.argv.slice(2);
+const prefix = process.env.SUBPATH_PREFIX ?? '';
 const base = process.env.GRAFANA_URL ?? 'http://127.0.0.1:3100';
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1500, height: 950 } });
@@ -24,7 +25,7 @@ await page.waitForURL((u) => !u.pathname.startsWith('/login'));
 
 const results = [];
 const check = (name, ok, detail = '') => results.push({ name, ok: Boolean(ok), detail: String(detail).slice(0, 160) });
-const api = (path) => page.evaluate(async (p) => (await fetch(p)).json(), path);
+const api = (p) => page.evaluate(async (u) => (await fetch(u)).json(), `${prefix}${p}`);
 // Runs a tool; while it runs, answers Grafana's "Unsaved changes" dialog with
 // Discard, as a user would (tools wait for the page to really change).
 let discarded = 0;
@@ -72,7 +73,7 @@ const formValues = () =>
     }
     return null;
   });
-const path = () => new URL(page.url()).pathname;
+const path = () => new URL(page.url()).pathname.slice(prefix.length);
 
 // Saved state before.
 const before = {
@@ -265,6 +266,42 @@ check(
 
 r = await run('open_notification_policies');
 check('open_notification_policies', !r.isError && path().startsWith('/alerting/routes'), path());
+
+// Provisioned rules can't be saved from Grafana's editor: refused, no form opened.
+if (provisioned) {
+  r = await run('edit_alert_rule', { uid: provisioned, pending_period: '5m' });
+  check(
+    'edit_alert_rule refuses a provisioned rule',
+    /provision/i.test(r.text ?? '') && !path().includes(`/${provisioned}/edit`),
+    `${path()} ${r.text}`
+  );
+}
+
+// Answers as the signed-in user (not the LLM app's service account).
+r = await run('user_info');
+check('user_info is the signed-in user', !r.isError && /"login":\s*"admin"|admin/.test(r.text ?? ''), r.text);
+r = await run('list_snapshots');
+check('list_snapshots', !r.isError, r.text);
+
+// Search (command palette) has "Open Grafana Assistant"; the home page prompt renders where the slot exists.
+await page.goto(`${base}/`);
+await page.waitForTimeout(3000);
+await page.keyboard.press('Control+k');
+await page.waitForTimeout(800);
+await page.keyboard.type('Open Grafana Assistant');
+await page.waitForTimeout(1200);
+const paletteItem = page.getByText('Open Grafana Assistant', { exact: false }).first();
+const inPalette = (await paletteItem.count()) > 0;
+if (inPalette) {
+  await paletteItem.click().catch(() => {});
+  await page.waitForTimeout(1500);
+}
+check('search: Open Grafana Assistant', inPalette, inPalette ? '' : 'not in the command palette');
+await page.keyboard.press('Escape').catch(() => {});
+await page.goto(`${base}/`);
+await page.waitForTimeout(4000);
+const homePrompt = await page.locator('textarea').count();
+console.log(`(home page prompt ${homePrompt ? 'shown' : 'not shown: this Grafana has no home page assistant slot'})`);
 
 // Nothing was saved.
 const after = {

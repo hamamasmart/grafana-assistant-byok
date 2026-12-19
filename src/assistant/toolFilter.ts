@@ -10,10 +10,23 @@ const NEEDS: Array<{ match: RegExp; types: string[] }> = [
   { match: /cloudwatch/, types: ['cloudwatch'] },
   { match: /elasticsearch/, types: ['elasticsearch', 'grafana-opensearch-datasource'] },
   { match: /clickhouse/, types: ['grafana-clickhouse-datasource'] },
+  {
+    match: /(^|_)sql(_|$)/,
+    types: [
+      'grafana-postgresql-datasource',
+      'postgres',
+      'mysql',
+      'grafana-mysql-datasource',
+      'mssql',
+      'grafana-mssql-datasource',
+    ],
+  },
 ];
 
 /** App plugins some tools depend on (IRM: on-call, alert groups, incidents). */
-const NEEDS_APP: Array<{ match: RegExp; app: string }> = [{ match: /oncall|alert_group|incident/, app: 'grafana-irm-app' }];
+export const NEEDS_APP: Array<{ match: RegExp; app: string }> = [
+  { match: /oncall|alert_group|incident/, app: 'grafana-irm-app' },
+];
 
 export function filterToolsByAvailability<T extends { function: { name: string } }>(
   tools: T[],

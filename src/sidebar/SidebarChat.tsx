@@ -1,12 +1,11 @@
 import React, { useEffect, useMemo } from 'react';
-import { mcp } from '@grafana/llm';
 import { config } from '@grafana/runtime';
 import type { PageContext } from '../assistant/context';
+import { McpProvider } from '../assistant/mcpClient';
 import { ChatView } from '../components/chat/ChatView';
 import { enrichContext } from '../components/chat/useAssistant';
 import type { ChatContextItem } from '../sdk/contextItems';
 import { type OpenRequest, getChatStore } from '../state/chatStore';
-import pluginJson from '../plugin.json';
 
 export { SIDEBAR_TITLE } from '../constants';
 
@@ -56,13 +55,13 @@ export default function SidebarChat(props: SidebarProps) {
   );
 
   return (
-    <mcp.MCPClientProvider appName={pluginJson.id} appVersion={pluginJson.info.version}>
+    <McpProvider>
       <ChatView
         key={request?.requestId ?? 'sidebar'}
         variant="sidebar"
         request={request}
         presentation={props.extensionSidebarPresentation}
       />
-    </mcp.MCPClientProvider>
+    </McpProvider>
   );
 }

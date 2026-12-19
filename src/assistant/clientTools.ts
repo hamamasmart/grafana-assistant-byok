@@ -2,11 +2,12 @@
 // live dashboard editing (Grafana's Dashboard Mutation API), dashboard
 // previews, and functions other plugins expose to the Assistant.
 
-import { getAppEvents, locationService } from '@grafana/runtime';
-import { PLUGIN_BASE_URL, SIDEBAR_TITLE, PLUGIN_ID } from '../constants';
+import { config, getAppEvents, locationService } from '@grafana/runtime';
+import { PLUGIN_BASE_URL, SIDEBAR_TITLE, PLUGIN_ID, grafanaPath } from '../constants';
 import { z } from 'zod';
 import { type ToolResult, truncate } from './agent';
 import type { Capture } from './capture';
+import type { SkillInfo } from './prompt';
 import { DatasourceTypeOf, classicToV2, v2ToClassic } from './dashboardJson';
 
 export interface ToolDefinition {
@@ -40,6 +41,8 @@ export interface KeyValueStorage {
 export interface ClientToolEnv {
   mutationApi?: DashboardMutationAPI;
   functions?: FunctionNamespace[];
+  /** Skills plugins provide (load_skill). */
+  skills?: SkillInfo[];
   userStorage?: KeyValueStorage;
   /** Tools passed in by callers (e.g. inline assistant `tools`, created with createTool). */
   extraTools?: ClientTool[];
@@ -299,6 +302,7 @@ export function buildClientTools(env: ClientToolEnv): ClientTool[] {
     ...navigationTools(),
     ...grafanaThingTools(env),
     ...(env.functions ? functionTools(env.functions) : []),
+    ...(env.skills?.length ? [skillTool(env.skills)] : []),
     // Previews only when live editing isn't available (the preview page has no Save button).
     ...(env.userStorage && !env.mutationApi ? [previewTool(env.userStorage)] : []),
     ...(env.capture ? [lookTool(env.capture)] : []),
@@ -453,6 +457,9 @@ async function waitForForm(
     if (form) {
       return form;
     }
+    if (pageCrashed()) {
+      return null;
+    }
     await new Promise<void>((resolve, reject) => {
       const t = setTimeout(resolve, 250);
       signal.addEventListener('abort', () => {
@@ -496,14 +503,80 @@ async function fillAndKeep(
     current = find() ?? current;
     const values = current.getValues();
     if (Object.entries(changes).every(([k, v]) => same(values[k], v))) {
+      // Validate again with the final values: errors from a check that ran while
+      // the form was resetting (e.g. "Required." under filled silence matchers) go away.
+      await current.trigger?.();
       return true;
     }
   }
   return false;
 }
 
+/** Grafana's error page ("An unexpected error happened") replaced the page. */
+export function pageCrashed(): boolean {
+  return Array.from(document.querySelectorAll('h1, h2, h3')).some((h) =>
+    /an unexpected error happened/i.test(h.textContent ?? '')
+  );
+}
+
+const PAGE_CRASHED =
+  'Grafana\'s page failed with an error for these values (it shows "An unexpected error happened"). Check the arguments, e.g. each query\'s relativeTimeRange {from, to} in seconds, and try again.';
+
 const FORM_FAILED =
   "The form is open, but its fields couldn't be filled in automatically. Tell the user exactly which fields to change.";
+
+const EXPRESSION_TYPES = new Set(['math', 'reduce', 'resample', 'classic_conditions', 'threshold', 'sql']);
+
+function seconds(v: unknown, fallback: number): number {
+  if (typeof v === 'number' && Number.isFinite(v)) {
+    return v;
+  }
+  if (typeof v === 'string') {
+    if (/^\d+$/.test(v.trim())) {
+      return Number(v);
+    }
+    const ms = durationMs(v.replace(/^now-?/, ''));
+    if (ms !== undefined) {
+      return ms / 1000;
+    }
+  }
+  return fallback;
+}
+
+/**
+ * Rule queries as Grafana's form expects them. Grafana's form crashes on a
+ * relativeTimeRange without `to` (models often leave it out), so time ranges
+ * get both numbers; expressions get the "__expr__" data source.
+ */
+export function normalizeRuleQueries(data: unknown[]): Args[] {
+  return data
+    .filter((q): q is Args => Boolean(q) && typeof q === 'object')
+    .map((q, i) => {
+      const refId = typeof q.refId === 'string' && q.refId ? q.refId : String.fromCharCode(65 + i);
+      const model = q.model && typeof q.model === 'object' ? { ...q.model, refId } : { refId };
+      const isExpr = q.datasourceUid === '__expr__' || (!q.datasourceUid && EXPRESSION_TYPES.has(model.type));
+      const out: Args = { ...q, refId, model, ...(isExpr ? { datasourceUid: '__expr__' } : {}) };
+      const range = q.relativeTimeRange;
+      if (range && typeof range === 'object') {
+        out.relativeTimeRange = { from: seconds(range.from, isExpr ? 0 : 600), to: seconds(range.to, 0) };
+      } else if (!isExpr) {
+        out.relativeTimeRange = { from: 600, to: 0 };
+      } else {
+        delete out.relativeTimeRange;
+      }
+      return out;
+    });
+}
+
+async function folderTitle(uid: string): Promise<string> {
+  const r = await fetch(grafanaPath(`/api/folders/${encodeURIComponent(uid)}`), { credentials: 'same-origin' }).catch(
+    () => null
+  );
+  const body = r?.ok ? await r.json().catch(() => null) : null;
+  return typeof body?.title === 'string' ? body.title : '';
+}
+
+const formFailed = () => fail(pageCrashed() ? PAGE_CRASHED : FORM_FAILED);
 
 /** Form field values for the friendly change arguments (shared with draft_alert_rule). */
 export function ruleFormChanges(args: Record<string, unknown>, current?: Record<string, any>): Record<string, unknown> {
@@ -514,7 +587,7 @@ export function ruleFormChanges(args: Record<string, unknown>, current?: Record<
     }
   };
   set('name', args.title);
-  set('queries', Array.isArray(args.data) && args.data.length ? args.data : undefined);
+  set('queries', Array.isArray(args.data) && args.data.length ? normalizeRuleQueries(args.data) : undefined);
   set('condition', args.condition);
   if (typeof args.folder_uid === 'string' && args.folder_uid) {
     out.folder = { uid: args.folder_uid, title: String(args.folder_title ?? '') };
@@ -567,17 +640,50 @@ export function ruleFormChanges(args: Record<string, unknown>, current?: Record<
   return out;
 }
 
-/** Grafana-managed contact points (receivers): title -> resource name (the edit URL's id). */
-async function receiverIdByTitle(title: string): Promise<string | undefined> {
+/** Grafana-managed contact points (receivers) by title: resource name (the edit URL's id) and provenance. */
+async function receiverByTitle(title: string): Promise<{ id: string; provenance?: string } | undefined> {
   try {
-    const res = await fetch('/apis/notifications.alerting.grafana.app/v1beta1/namespaces/default/receivers', {
-      credentials: 'same-origin',
-    });
-    const body = (await res.json()) as { items?: Array<{ metadata?: { name?: string }; spec?: { title?: string } }> };
-    return body.items?.find((r) => r.spec?.title === title)?.metadata?.name;
+    const res = await fetch(
+      grafanaPath('/apis/notifications.alerting.grafana.app/v1beta1/namespaces/default/receivers'),
+      {
+        credentials: 'same-origin',
+      }
+    );
+    const body = (await res.json()) as {
+      items?: Array<{ metadata?: { name?: string; annotations?: Record<string, string> }; spec?: { title?: string } }>;
+    };
+    const r = body.items?.find((i) => i.spec?.title === title);
+    return r?.metadata?.name
+      ? { id: r.metadata.name, provenance: r.metadata.annotations?.['grafana.com/provenance'] }
+      : undefined;
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Why an edit can't be saved in Grafana's editor when the thing is provisioned
+ * (Grafana answers "request affects resources created via provisioning API"), or
+ * undefined when it isn't. provenance: '' / 'none' = made in the UI.
+ */
+export function provisionedRefusal(
+  what: string,
+  provenance: string | undefined,
+  alternative: string
+): string | undefined {
+  if (!provenance || provenance === 'none') {
+    return undefined;
+  }
+  const source =
+    provenance === 'file'
+      ? 'a provisioning file'
+      : provenance === 'api'
+        ? 'the provisioning API (e.g. Terraform or a script)'
+        : `"${provenance}"`;
+  return (
+    `${what} is provisioned (by ${source}), so Grafana refuses changes saved from its editor; the form was not opened. ` +
+    `Tell the user, show the exact change to make where it is provisioned, and mention that ${alternative}`
+  );
 }
 
 /** "90m", "2h", "1d", "1w", "1h30m" -> milliseconds. */
@@ -629,9 +735,39 @@ const UNSAVED = 'Nothing is saved: the user reviews it and clicks Save.';
 
 // --- dashboards (Dashboard Mutation API: GET_SPEC / APPLY_SPEC) -------------
 
-function onDashboardPath(uid?: string): boolean {
+/** Whether a dashboard (or a new one) is the page open now. */
+export function onDashboardPath(uid?: string): boolean {
   const p = locationService.getLocation().pathname;
   return uid ? p.startsWith(`/d/${uid}`) : /^\/d\/|^\/dashboard\/new/.test(p);
+}
+
+const THRESHOLD_PANELS = new Set(['stat', 'gauge', 'bargauge']);
+
+/**
+ * Grafana colors a new stat or gauge panel without thresholds red above 80,
+ * whatever the unit, so a healthy value looks like an alarm. New panels the
+ * model added without thresholds get one neutral step instead.
+ */
+export function neutralThresholds(dash: Args, existingIds: Set<number>) {
+  const visit = (panels: unknown) => {
+    if (!Array.isArray(panels)) {
+      return;
+    }
+    for (const p of panels as Args[]) {
+      if (!p || typeof p !== 'object') {
+        continue;
+      }
+      visit(p.panels);
+      if (!THRESHOLD_PANELS.has(p.type) || existingIds.has(Number(p.id))) {
+        continue;
+      }
+      const defaults = ((p.fieldConfig ??= {}).defaults ??= {});
+      if (!defaults.thresholds) {
+        defaults.thresholds = { mode: 'absolute', steps: [{ color: 'green', value: null }] };
+      }
+    }
+  };
+  visit(dash.panels);
 }
 
 async function applyDashboard(
@@ -640,20 +776,24 @@ async function applyDashboard(
   dash: Args,
   isNew: boolean
 ): Promise<ToolResult> {
-  const { spec, warnings } = classicToV2(JSON.parse(JSON.stringify(dash)), typeOf);
+  dash = JSON.parse(JSON.stringify(dash));
+  let cur: Args | undefined;
   if (!isNew) {
-    // Keep what the classic JSON doesn't carry back (variables, annotations).
     try {
-      const cur = (await run(api, 'GET_SPEC')).data?.spec;
-      if (cur && !dash.templating) {
-        spec.variables = cur.variables ?? [];
-      }
-      if (cur?.annotations?.length) {
-        spec.annotations = cur.annotations;
-      }
+      cur = (await run(api, 'GET_SPEC')).data?.spec;
     } catch {
       // keep the converted defaults
     }
+  }
+  const existing = new Set(Object.values(cur?.elements ?? {}).map((e: any) => Number(e?.spec?.id)));
+  neutralThresholds(dash, existing);
+  const { spec, warnings } = classicToV2(dash, typeOf);
+  // Keep what the classic JSON doesn't carry back (variables, annotations).
+  if (cur && !dash.templating) {
+    spec.variables = cur.variables ?? [];
+  }
+  if (cur?.annotations?.length) {
+    spec.annotations = cur.annotations;
   }
   let applied: { success?: boolean; error?: string };
   try {
@@ -662,7 +802,12 @@ async function applyDashboard(
     return fail(`APPLY_SPEC failed: ${e instanceof Error ? e.message : String(e)}`);
   }
   if (!applied.success) {
-    return fail(`The dashboard was not applied: ${applied.error ?? 'unknown error'}. Fix the JSON and try again.`);
+    const error = applied.error ?? 'unknown error';
+    return fail(
+      /permission|not allowed|forbidden|snapshot/i.test(error)
+        ? `The dashboard was not applied: ${error}. The user can't change this dashboard; don't retry.`
+        : `The dashboard was not applied: ${error}. Fix the JSON and try again.`
+    );
   }
   const lines = [
     `Applied "${spec.title}" (${Object.keys(spec.elements).length} panels, time ${spec.timeSettings.from} to ${spec.timeSettings.to}). ${UNSAVED}`,
@@ -722,7 +867,9 @@ function dashboardTools(api: DashboardMutationAPI, typeOf: DatasourceTypeOf): Cl
       return null;
     }
     const cmds = await waitForDashboard(api, signal);
-    const saved = await fetch(`/api/dashboards/uid/${encodeURIComponent(uid)}`, { credentials: 'same-origin' })
+    const saved = await fetch(grafanaPath(`/api/dashboards/uid/${encodeURIComponent(uid)}`), {
+      credentials: 'same-origin',
+    })
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null);
     if (saved?.dashboard?.title) {
@@ -878,6 +1025,10 @@ function alertRuleTools(): ClientTool[] {
         if (!Array.isArray(args.data) || args.data.length === 0 || typeof args.title !== 'string') {
           return fail('title, data (non-empty array) and condition are required.');
         }
+        if (typeof args.folder_uid === 'string' && args.folder_uid && !args.folder_title) {
+          // The form shows the folder by the title it is given.
+          args = { ...args, folder_title: await folderTitle(args.folder_uid) };
+        }
         if (!(await navigate(alertDraftUrl(args), signal))) {
           return fail(BLOCKED);
         }
@@ -885,8 +1036,11 @@ function alertRuleTools(): ClientTool[] {
           (v) => isRuleForm(v) && locationService.getLocation().pathname.startsWith('/alerting/new'),
           signal
         );
+        if (!form) {
+          return formFailed();
+        }
         // The URL prefill is official; if a Grafana version ignores it, fill the form instead.
-        if (form && form.getValues('name') !== args.title) {
+        if (form.getValues('name') !== args.title) {
           await fillAndKeep(() => findForm(isRuleForm), form, ruleFormChanges(args, form.getValues()), signal);
         }
         return ok(
@@ -904,27 +1058,35 @@ function alertRuleTools(): ClientTool[] {
         if (typeof args.uid !== 'string' || !args.uid) {
           return fail('uid is required.');
         }
+        const saved = await fetch(grafanaPath(`/api/v1/provisioning/alert-rules/${encodeURIComponent(args.uid)}`), {
+          credentials: 'same-origin',
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
+        const refused = provisionedRefusal(
+          `Alert rule "${saved?.title ?? args.uid}"`,
+          saved?.provenance,
+          "the rule page's More → Duplicate makes an editable copy (then the provisioned one should be removed at its source)."
+        );
+        if (refused) {
+          return fail(refused);
+        }
         if (!(await navigate(`/alerting/${encodeURIComponent(args.uid)}/edit`, signal))) {
           return fail(BLOCKED);
         }
         // The edit form doesn't carry the rule uid (13.4 leaves it empty): recognise it by
         // the page and the rule's saved title, so the previous page's form is never filled.
-        const saved = await fetch(`/api/v1/provisioning/alert-rules/${encodeURIComponent(args.uid)}`, {
-          credentials: 'same-origin',
-        })
-          .then((r) => (r.ok ? r.json() : null))
-          .catch(() => null);
         const isThisRule = (v: Args) =>
           isRuleForm(v) &&
           locationService.getLocation().pathname.includes(`/${args.uid}/edit`) &&
           (!saved?.title || v.name === saved.title || v.uid === args.uid);
         const form = await waitForForm(isThisRule, signal);
         if (!form) {
-          return fail(FORM_FAILED);
+          return formFailed();
         }
         const changes = ruleFormChanges(args, form.getValues());
         if (!(await fillAndKeep(() => findForm(isRuleForm), form, changes, signal))) {
-          return fail(FORM_FAILED);
+          return formFailed();
         }
         return ok(
           `Opened the edit form of alert rule ${args.uid} with ${Object.keys(changes).join(', ') || 'no'} changes. ${UNSAVED}`
@@ -981,9 +1143,11 @@ const INTEGRATIONS_ARG = {
 };
 
 function contactPointTools(): ClientTool[] {
+  const editPath = (id: string) =>
+    `/alerting/notifications/receivers/${encodeURIComponent(id)}/edit?alertmanager=grafana`;
   const openPath = async (name: string) => {
-    const id = await receiverIdByTitle(name);
-    return id ? `/alerting/notifications/receivers/${encodeURIComponent(id)}/edit?alertmanager=grafana` : null;
+    const r = await receiverByTitle(name);
+    return r ? editPath(r.id) : null;
   };
   return [
     tool(
@@ -1015,7 +1179,7 @@ function contactPointTools(): ClientTool[] {
         }
         const form = await waitForForm((v) => isContactPointForm(v) && !v.name, signal);
         if (!form) {
-          return fail(FORM_FAILED);
+          return formFailed();
         }
         // The new form starts with one empty email integration: replace it.
         await fillAndKeep(
@@ -1041,16 +1205,24 @@ function contactPointTools(): ClientTool[] {
       },
       ['name'],
       async (args, signal) => {
-        const path = await openPath(String(args.name ?? ''));
-        if (!path) {
+        const receiver = await receiverByTitle(String(args.name ?? ''));
+        if (!receiver) {
           return fail(`No contact point named "${args.name}". Check the names with alerting_manage_routing.`);
         }
-        if (!(await navigate(path, signal))) {
+        const refused = provisionedRefusal(
+          `Contact point "${args.name}"`,
+          receiver.provenance,
+          'a new contact point made in the UI (create_contact_point) can be edited freely.'
+        );
+        if (refused) {
+          return fail(refused);
+        }
+        if (!(await navigate(editPath(receiver.id), signal))) {
           return fail(BLOCKED);
         }
         const form = await waitForForm((v) => isContactPointForm(v) && v.name === args.name, signal);
         if (!form) {
-          return fail(FORM_FAILED);
+          return formFailed();
         }
         const changes: Args = {};
         if (typeof args.new_name === 'string' && args.new_name) {
@@ -1121,7 +1293,7 @@ function silenceTools(): ClientTool[] {
     }
     const form = await waitForForm((v) => isSilenceForm(v) && (v.id ?? '') === id, signal);
     if (!form) {
-      return fail(FORM_FAILED);
+      return formFailed();
     }
     const changes = silenceChanges(args);
     await fillAndKeep(() => findForm(isSilenceForm), form, changes, signal);
@@ -1249,14 +1421,16 @@ export async function currentView(api: DashboardMutationAPI | undefined): Promis
   }
   let m = path.match(/^\/alerting\/grafana\/([^/]+)\/view/);
   if (m) {
-    const rule = await fetch(`/api/v1/provisioning/alert-rules/${m[1]}`, { credentials: 'same-origin' })
+    const rule = await fetch(grafanaPath(`/api/v1/provisioning/alert-rules/${m[1]}`), { credentials: 'same-origin' })
       .then((x) => (x.ok ? x.json() : null))
       .catch(() => null);
     return { kind: 'alert_rule', mode: 'view', uid: m[1], page, rule };
   }
   m = path.match(/^\/alerting\/silence\/([^/]+)\/view/);
   if (m) {
-    const silence = await fetch(`/api/alertmanager/grafana/api/v2/silence/${m[1]}`, { credentials: 'same-origin' })
+    const silence = await fetch(grafanaPath(`/api/alertmanager/grafana/api/v2/silence/${m[1]}`), {
+      credentials: 'same-origin',
+    })
       .then((x) => (x.ok ? x.json() : null))
       .catch(() => null);
     return { kind: 'silence', mode: 'view', id: m[1], page, silence };
@@ -1326,6 +1500,79 @@ function getCurrentTool(api: DashboardMutationAPI | undefined): ClientTool {
   );
 }
 
+/** Loads a plugin skill's instructions (the prompt lists only titles, to stay short). */
+function skillTool(skills: SkillInfo[]): ClientTool {
+  return tool(
+    'load_skill',
+    "Load a plugin skill's instructions by id (the ids are listed in the system prompt), then follow them.",
+    { id: { type: 'string' } },
+    ['id'],
+    async (args) => {
+      const s = skills.find((k) => k.id === args.id || k.localId === args.id || k.title === args.id);
+      return s ? ok(`## Skill: ${s.title}\n${s.description}\n\n${s.content}`) : fail(`No skill "${args.id}".`);
+    }
+  );
+}
+
+// --- the user's own view -----------------------------------------------------
+// The Grafana LLM app's tools act as its service account (limited to the
+// user's permissions): its user_info describes the service account, and its
+// list_snapshots lists only snapshots that account made (none). These answer
+// as the signed-in user instead.
+
+function identityTools(): ClientTool[] {
+  return [
+    tool(
+      'user_info',
+      'Who the signed-in user is: login, name, email, organization and role, Grafana server admin or not.',
+      {},
+      [],
+      async () => {
+        const u = config.bootData.user;
+        return ok(
+          JSON.stringify({
+            login: u.login,
+            name: u.name,
+            email: u.email,
+            orgName: u.orgName,
+            orgRole: u.orgRole,
+            isGrafanaAdmin: u.isGrafanaAdmin,
+            timezone: u.timezone,
+          })
+        );
+      }
+    ),
+    tool(
+      'list_snapshots',
+      'List dashboard snapshots the user can see (name, key, creation and expiry). Read one with get_snapshot and its key.',
+      { query: { type: 'string', description: 'Filter by name.' }, limit: { type: 'number' } },
+      [],
+      async (args) => {
+        const params = new URLSearchParams({ limit: String(Number(args.limit) || 50) });
+        if (typeof args.query === 'string' && args.query) {
+          params.set('query', args.query);
+        }
+        const res = await fetch(grafanaPath(`/api/dashboard/snapshots?${params}`), { credentials: 'same-origin' });
+        if (!res.ok) {
+          return fail(`Grafana answered ${res.status} listing snapshots.`);
+        }
+        const list = (await res.json()) as Array<Record<string, unknown>>;
+        return ok(
+          JSON.stringify(
+            list.map(({ name, key, created, expires, external, externalUrl }) => ({
+              name,
+              key,
+              created,
+              expires,
+              ...(external ? { externalUrl } : {}),
+            }))
+          )
+        );
+      }
+    ),
+  ];
+}
+
 function grafanaThingTools(env: ClientToolEnv): ClientTool[] {
   const typeOf = env.datasourceTypeOf ?? (() => undefined);
   return [
@@ -1335,5 +1582,6 @@ function grafanaThingTools(env: ClientToolEnv): ClientTool[] {
     ...contactPointTools(),
     ...silenceTools(),
     ...otherTools(typeOf),
+    ...identityTools(),
   ];
 }

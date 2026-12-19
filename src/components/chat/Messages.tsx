@@ -6,36 +6,52 @@ import type { Step } from '../../assistant/agent';
 import { contextIcon, contextLabel } from '../../assistant/context';
 import type { Exchange } from '../../assistant/storage';
 import { RichText } from './Markdown';
-import { ToolActivity } from './ToolActivity';
+import { ActivityItem, ToolActivity } from './ToolActivity';
 
-type ToolStep = Extract<Step, { kind: 'tool' }>;
 type Block =
   | { kind: 'text'; text: string }
   | { kind: 'thinking'; text: string; durationMs?: number; live: boolean }
-  | { kind: 'tools'; steps: ToolStep[] };
+  | { kind: 'activity'; items: ActivityItem[] };
 
-/** Groups consecutive tool steps so they render as one activity block. */
-function group(steps: Step[], streaming: boolean): Block[] {
+/**
+ * Groups the steps for display: thinking and tool calls between two pieces of
+ * text become one activity block. Thinking on its own (before an answer with
+ * no tools) stays a separate line.
+ */
+export function group(steps: Step[], streaming: boolean): Block[] {
   const out: Block[] = [];
   steps.forEach((s, i) => {
+    const last = out[out.length - 1];
     if (s.kind === 'tool') {
-      const last = out[out.length - 1];
-      if (last?.kind === 'tools') {
-        last.steps.push(s);
+      if (last?.kind === 'activity') {
+        last.items.push(s);
+      } else if (last?.kind === 'thinking') {
+        // The thinking that led to this call joins the activity.
+        out[out.length - 1] = { kind: 'activity', items: [{ ...last, live: false }, s] };
       } else {
-        out.push({ kind: 'tools', steps: [s] });
+        out.push({ kind: 'activity', items: [s] });
       }
     } else if (s.kind === 'thinking') {
       if (s.text.trim()) {
         // Still thinking while nothing follows it in a streaming reply.
-        out.push({
-          kind: 'thinking',
+        const item = {
+          kind: 'thinking' as const,
           text: s.text,
           durationMs: s.durationMs,
           live: streaming && i === steps.length - 1,
-        });
+        };
+        if (last?.kind === 'activity') {
+          last.items.push(item);
+        } else {
+          out.push(item);
+        }
       }
     } else if (s.text.trim()) {
+      // Thinking at the end of an activity that led to this text is shown above the text.
+      if (last?.kind === 'activity' && last.items[last.items.length - 1]?.kind === 'thinking') {
+        const thought = last.items.pop() as Extract<ActivityItem, { kind: 'thinking' }>;
+        out.push({ kind: 'thinking', text: thought.text, durationMs: thought.durationMs, live: false });
+      }
       out.push({ kind: 'text', text: s.text });
     }
   });
@@ -88,6 +104,11 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
+/** A few tokens arrive in one network chunk, so their "speed" means nothing. */
+function speedMeasurable(u: NonNullable<Exchange['usage']>): boolean {
+  return Boolean(u.generationMs && u.generationMs >= 500 && u.completionTokens >= 20);
+}
+
 function formatUsage(exchange: Exchange, modelLabel?: string): string | null {
   const u = exchange.usage;
   if (!u) {
@@ -97,9 +118,7 @@ function formatUsage(exchange: Exchange, modelLabel?: string): string | null {
   const parts = [
     modelLabel,
     tokens ? `${tokens.toLocaleString()} tokens` : undefined,
-    u.generationMs && u.completionTokens
-      ? `${Math.round(u.completionTokens / (u.generationMs / 1000))} tok/s`
-      : undefined,
+    speedMeasurable(u) ? `${Math.round(u.completionTokens / (u.generationMs! / 1000))} tok/s` : undefined,
     u.cost !== undefined ? `$${u.cost < 0.01 ? u.cost.toFixed(4) : u.cost.toFixed(2)}` : undefined,
   ];
   return parts.filter(Boolean).join(' · ');
@@ -116,8 +135,8 @@ function usageDetails(exchange: Exchange): string {
   const lines = [
     `Input: ${u.promptTokens.toLocaleString()} tokens (all requests of this answer)`,
     `Output: ${u.completionTokens.toLocaleString()} tokens${u.reasoningTokens ? `, ${u.reasoningTokens.toLocaleString()} of them reasoning` : ''}`,
-    u.generationMs && u.completionTokens
-      ? `Speed: ${Math.round(u.completionTokens / (u.generationMs / 1000))} tokens/s over ${secs(u.generationMs)} of generation`
+    speedMeasurable(u)
+      ? `Speed: ${Math.round(u.completionTokens / (u.generationMs! / 1000))} tokens/s over ${secs(u.generationMs!)} of generation`
       : '',
     u.firstTokenMs !== undefined ? `First token after ${secs(u.firstTokenMs)}` : '',
     u.contextTokens
@@ -162,7 +181,9 @@ export function ExchangeView({
   const blocks = group(steps, streaming);
   const answer = answerText(steps);
   const last = blocks[blocks.length - 1];
-  const waiting = streaming && (blocks.length === 0 || last.kind === 'tools');
+  const waiting =
+    streaming &&
+    (blocks.length === 0 || (last.kind === 'activity' && !last.items.some((x) => x.kind === 'thinking' && x.live)));
   const usage = formatUsage(exchange, modelLabel);
 
   return (
@@ -195,8 +216,8 @@ export function ExchangeView({
 
       <div className={styles.assistant}>
         {blocks.map((b, i) =>
-          b.kind === 'tools' ? (
-            <ToolActivity key={i} steps={b.steps} />
+          b.kind === 'activity' ? (
+            <ToolActivity key={i} items={b.items} streaming={streaming} />
           ) : b.kind === 'thinking' ? (
             <Thinking key={i} text={b.text} durationMs={b.durationMs} live={b.live} />
           ) : (

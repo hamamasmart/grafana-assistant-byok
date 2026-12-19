@@ -60,13 +60,19 @@ export function SettingsPanel({ userRules, onSaveUserRules, orgRules, isAdmin, o
             await saveOrgRules(rules);
             onOrgRulesSaved();
           }}
-          placeholder="e.g. Sensor data is in the “Hamama Sensors” data source"
+          placeholder="e.g. Sensor data is in the “Prod Postgres” data source"
           emptyText="No organization rules."
           saveLabel="Save organization rules"
           testId="org-rules"
           extra={
             isAdmin && (
-              <LinkButton size="sm" variant="secondary" fill="text" icon="cog" href={`/plugins/${PLUGIN_ID}`}>
+              <LinkButton
+                size="sm"
+                variant="secondary"
+                fill="text"
+                icon="cog"
+                href={`/plugins/${PLUGIN_ID}?page=configuration`}
+              >
                 Models and provider key
               </LinkButton>
             )

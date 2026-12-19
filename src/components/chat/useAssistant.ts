@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePageComponents, usePageContext, useQuestions } from '@grafana/assistant';
 import { useRestrictedGrafanaApis } from '@grafana/data';
 import { mcp } from '@grafana/llm';
-import { config, getBackendSrv, locationService, usePluginUserStorage } from '@grafana/runtime';
+import { useMcpClient } from '../../assistant/mcpClient';
+import { config, getBackendSrv, isAppPluginInstalled, locationService, usePluginUserStorage } from '@grafana/runtime';
 import type { AgentDeps } from '../../assistant/agent';
 import { AssistantConfig, ModelOption, fetchConfig, streamCompletion } from '../../assistant/backendClient';
 import {
@@ -33,13 +34,15 @@ import {
   currentView,
   dashboardToOpen,
   goTo,
+  onDashboardPath,
 } from '../../assistant/clientTools';
 import { PageContext, contextForPrompt, contextFromLocation } from '../../assistant/context';
 import { systemPrompt } from '../../assistant/prompt';
-import { filterToolsByAvailability } from '../../assistant/toolFilter';
+import { McpContent, mcpResult } from '../../assistant/mcpResult';
+import { NEEDS_APP, filterToolsByAvailability } from '../../assistant/toolFilter';
 import { PLUGIN_BASE_URL } from '../../constants';
 import { ChatContextItem, formatItem } from '../../sdk/contextItems';
-import { useAssistantExtensions } from '../../sdk/extensions';
+import { findSkill, useAssistantExtensions } from '../../sdk/extensions';
 import type { Conversation } from '../../assistant/storage';
 import { ChatStore, OpenRequest, SendEnv, getChatStore, useChatState } from '../../state/chatStore';
 
@@ -79,6 +82,18 @@ async function datasourceTypes(): Promise<Set<string>> {
   return new Set((await datasources()).map((d) => d.type));
 }
 
+let appsPromise: Promise<Set<string>> | null = null;
+/** The app plugins some Grafana tools need, of those that are installed. */
+function installedApps(): Promise<Set<string>> {
+  if (!appsPromise) {
+    const ids = Array.from(new Set(NEEDS_APP.map((n) => n.app)));
+    appsPromise = Promise.all(ids.map((id) => isAppPluginInstalled(id).catch(() => false))).then(
+      (installed) => new Set(ids.filter((_, i) => installed[i]))
+    );
+  }
+  return appsPromise;
+}
+
 let configPromise: Promise<AssistantConfig> | null = null;
 function loadConfig(): Promise<AssistantConfig> {
   if (!configPromise) {
@@ -96,6 +111,7 @@ const titleCache = new Map<string, Promise<{ title?: string; panels: Map<string,
 export function resetAssistantCaches() {
   configPromise = null;
   datasourcesPromise = null;
+  appsPromise = null;
   titleCache.clear();
 }
 
@@ -154,7 +170,7 @@ interface Prefs {
 /** The context size to use: the user's choice or the model's default, within its window. */
 export function effectiveContextSize(model: ModelOption | undefined, chosen: number | undefined): number {
   const length = model?.contextLength ?? 65536;
-  return Math.min(chosen ?? model?.defaultContext ?? Math.min(length, 131072), length);
+  return Math.min(chosen ?? model?.defaultContext ?? Math.min(length, 128000), length);
 }
 
 /**
@@ -173,6 +189,14 @@ export function isReadOnlyTool(t: { name: string; annotations?: { readOnlyHint?:
     return hint;
   }
   return /^(get|list|search|query|find|describe|check|analyze|validate|fetch|read)_|_read$/.test(t.name);
+}
+
+/**
+ * Grafana's `get_panel_image` needs the image renderer, and its result is an
+ * image: offer it only when Grafana can render and the model can see.
+ */
+export function canRenderPanels(vision: boolean): boolean {
+  return vision && Boolean(config.rendererAvailable);
 }
 
 const RULES_KEY = 'rules';
@@ -211,7 +235,8 @@ function computeContextInfo(x: ContextInfoInput): ContextInfo | null {
     timezone: userTimezone(x.user.timezone),
     mode: x.mode,
     contributedModes: x.extensions.modes,
-    skill: x.skill ? x.extensions.skills.find((s) => s.id === x.skill || s.title === x.skill) : undefined,
+    skill: findSkill(x.extensions.skills, x.skill),
+    availableSkills: x.extensions.skills,
     canEditOpenDashboard: x.canEdit,
     canSee: Boolean(modelInfo?.vision),
   });
@@ -235,7 +260,7 @@ function computeContextInfo(x: ContextInfoInput): ContextInfo | null {
     total: parts.reduce((n, p) => n + p.tokens, 0),
     size,
     contextLength,
-    options: contextOptions(contextLength),
+    options: contextOptions(contextLength, size),
     reserve: outputReserve(size),
     minSize: minimumContextSize(parts),
     lastActual: last?.usage?.contextTokens,
@@ -253,7 +278,7 @@ export function useAssistant(opts: { trackPage: boolean }) {
   const user = config.bootData.user;
   const store: ChatStore = getChatStore(user.login);
   const state = useChatState(store);
-  const { client, enabled: mcpEnabled, error: mcpError } = mcp.useMCPClient();
+  const { client, enabled: mcpEnabled, error: mcpError } = useMcpClient();
   const restricted = useRestrictedGrafanaApis() as { dashboardMutationAPI?: DashboardMutationAPI };
   const userStorage = usePluginUserStorage();
   const pageItems = usePageContext({ allowQuestions: false, allowComponents: true });
@@ -403,16 +428,17 @@ export function useAssistant(opts: { trackPage: boolean }) {
         datasourceTypeOf: (uid) => dsList.find((d) => d.uid === uid)?.type,
         mutationApi,
         functions: extensions.functions,
+        skills: extensions.skills,
         userStorage,
         capture: modelInfo?.vision ? capturePage : undefined,
       });
       const rawMcpTools = client ? (await client.listTools()).tools : [];
-      const allMcpTools = mcp.convertToolsToOpenAI(rawMcpTools.filter((t) => isReadOnlyTool(t)));
-      const mcpTools = filterToolsByAvailability(
-        allMcpTools,
-        await datasourceTypes(),
-        new Set(Object.keys(config.apps ?? {}))
+      const allMcpTools = mcp.convertToolsToOpenAI(
+        rawMcpTools.filter(
+          (t) => isReadOnlyTool(t) && (t.name !== 'get_panel_image' || canRenderPanels(Boolean(modelInfo?.vision)))
+        )
       );
+      const mcpTools = filterToolsByAvailability(allMcpTools, await datasourceTypes(), await installedApps());
       const clientNames = new Set(clientTools.map((t) => t.definition.function.name));
       const tools = [
         ...clientTools.map((t) => t.definition),
@@ -522,7 +548,7 @@ export function useAssistant(opts: { trackPage: boolean }) {
         const { clientTools, clientNames, tools, modelInfo } = await buildTools(model);
         const size = effectiveContextSize(modelInfo, contextSize);
         const orgRulesText = rulesForPrompt(assistantConfig?.orgRules ?? []);
-        const skillInfo = skill ? extensions.skills.find((s) => s.id === skill || s.title === skill) : undefined;
+        const skillInfo = findSkill(extensions.skills, skill);
         const prompt = systemPrompt({
           userName: user.name || user.login,
           userRole: user.orgRole,
@@ -532,8 +558,10 @@ export function useAssistant(opts: { trackPage: boolean }) {
           userRules,
           contributedModes: extensions.modes,
           skill: skillInfo,
+          availableSkills: extensions.skills,
           context: [...pageItems.map(formatItem), ...context],
-          canEditOpenDashboard: Boolean(mutationApi && clientNames.has('edit_dashboard')),
+          // The mutation API exists on every page; a dashboard is open only on a dashboard page.
+          canEditOpenDashboard: Boolean(mutationApi && clientNames.has('edit_dashboard') && onDashboardPath()),
           canSee: clientNames.has('look_at_dashboard'),
         });
         // Fixed part of every request; the conversation gets what's left.
@@ -576,13 +604,10 @@ export function useAssistant(opts: { trackPage: boolean }) {
               return { text: 'Grafana tools are unavailable', isError: true };
             }
             const result = (await client.callTool({ name, arguments: args }, undefined, { signal })) as {
-              content?: Array<{ type?: string; text?: string }>;
+              content?: McpContent[];
               isError?: boolean;
             };
-            const text = (result.content ?? [])
-              .map((c) => (c.type === 'text' && typeof c.text === 'string' ? c.text : JSON.stringify(c)))
-              .join('\n');
-            return { text: text || '(no output)', isError: Boolean(result.isError) };
+            return mcpResult(result.content ?? [], Boolean(result.isError));
           },
           afterTool: (name, result) => {
             if (result.isError) {
@@ -624,7 +649,7 @@ export function useAssistant(opts: { trackPage: boolean }) {
         input,
         user,
         extensions,
-        canEdit: Boolean(mutationApi),
+        canEdit: Boolean(mutationApi) && onDashboardPath(),
         pageItems,
         userRules,
         toolDefs,

@@ -2,7 +2,7 @@
 
 **Supported:** Grafana **13.2 and later**. This is `grafanaDependency: ">=13.2.0"` in `src/plugin.json`.
 
-**Tested** with `dev/compat-test.sh`: 13.2.8, 13.3.3 and 13.4.0, all 21 checks passing (2026-12-17).
+**Tested** with `dev/compat-test.sh`: 13.2.8, 13.3.3 and 13.4.0, all 25 checks passing, and 13.4.0 served under a sub-path (`SUBPATH=1`) (2026-12-17).
 
 ## Why 13.2 is the minimum
 
@@ -41,6 +41,7 @@ The assistant never saves anything. Every `create_`/`edit_` tool puts the change
 1. **Run the tool checks** against the new version:
    ```sh
    dev/compat-test.sh 13.5.0     # or several versions; no model or API key needed
+   SUBPATH=1 dev/compat-test.sh  # also with Grafana served under /grafana/ (reverse proxies)
    ```
    - What it does: starts `grafana/grafana:<version>` with the plugin's development build and the LLM app, adds sample data (TestData data source, dashboard, alert rule, contact point, silence), then calls every tool through the dev-only `window.__assistantTools` hook.
    - What it checks: what opened, the form values, and that nothing was saved.

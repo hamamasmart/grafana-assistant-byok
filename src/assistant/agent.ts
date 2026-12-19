@@ -56,6 +56,23 @@ export interface AgentResult {
   limitReached?: boolean;
 }
 
+/**
+ * Thrown when the user stops an answer. `added` is what the conversation keeps
+ * of it: the finished rounds, a result for every tool call that didn't run, and
+ * the partial text, so the model knows what happened before the next message.
+ */
+export class StoppedError extends Error {
+  constructor(
+    readonly added: ChatMessage[],
+    readonly usage: Usage
+  ) {
+    super('Stopped.');
+    this.name = 'StoppedError';
+  }
+}
+
+export const STOPPED_NOTE = '[The user stopped this answer here.]';
+
 export const MAX_TOOL_ROUNDS = 50;
 /** After this many identical calls (same tool and arguments) in one answer, the model is told to stop repeating. */
 export const REPEAT_LIMIT = 3;
@@ -115,106 +132,133 @@ export async function runAgent(
   const emit = () => onSteps(steps.map((s) => ({ ...s })));
 
   const seenCalls = new Map<string, number>();
-  for (let round = 0; ; round++) {
-    // At the limit, one last turn without tools: the model says where it got to.
-    const final = round >= MAX_TOOL_ROUNDS;
-    if (final) {
-      wire.push({ role: 'user', content: LIMIT_NOTE });
+  let partial = '';
+  try {
+    return await loop();
+  } catch (e) {
+    if (!signal.aborted) {
+      throw e;
     }
-    const start = now();
-    let thinkingIndex = -1;
-    let thinkingEnd: number | undefined;
-    const textIndex = steps.push({ kind: 'text', text: '' }) - 1;
-    const sync = (turn: AssistantTurn) => {
-      if (turn.reasoning && thinkingIndex === -1) {
-        // Thinking goes before this round's text.
-        steps.splice(textIndex, 0, { kind: 'thinking', text: '' });
-        thinkingIndex = textIndex;
-      }
-      const tIdx = thinkingIndex === -1 ? textIndex : textIndex + 1;
-      if (thinkingIndex !== -1) {
-        if (turn.content && thinkingEnd === undefined) {
-          thinkingEnd = now();
+    // Tool calls without a result would make the history invalid.
+    const answered = new Set(added.flatMap((m) => (m.role === 'tool' ? [m.tool_call_id] : [])));
+    const stopped = [...added];
+    for (const m of added) {
+      if (m.role === 'assistant') {
+        for (const c of m.tool_calls ?? []) {
+          if (!answered.has(c.id)) {
+            stopped.push({ role: 'tool', tool_call_id: c.id, content: 'Not run: the user stopped the answer.' });
+          }
         }
-        steps[thinkingIndex] = { kind: 'thinking', text: turn.reasoning, durationMs: (thinkingEnd ?? now()) - start };
       }
-      steps[tIdx] = { kind: 'text', text: turn.content };
-    };
-    const turn = await deps.complete(
-      [...messages, ...wire],
-      (partial) => {
-        sync(partial);
-        emit();
-      },
-      signal,
-      final ? { noTools: true } : undefined
-    );
-    sync(turn);
-    usage = addUsage(usage, turn.usage);
-    const tIdx = thinkingIndex === -1 ? textIndex : textIndex + 1;
-    const calls = final ? [] : turn.toolCalls.filter((c) => c.function.name);
-    push({ role: 'assistant', content: turn.content, ...(calls.length ? { tool_calls: calls } : {}) });
-    if (!turn.content) {
-      steps.splice(tIdx, 1);
     }
-    emit();
-    if (calls.length === 0) {
-      return { added, usage, ...(final ? { limitReached: true } : {}) };
-    }
-    const images: ContentPart[] = [];
-    for (const call of calls) {
-      const step: Step = {
-        kind: 'tool',
-        id: call.id,
-        name: call.function.name,
-        args: call.function.arguments,
-        status: 'running',
-      };
-      const stepIndex = steps.push(step) - 1;
-      emit();
-      let result: ToolResult;
-      try {
-        result = await deps.callTool(call.function.name, parseArguments(call.function.arguments), signal);
-      } catch (e) {
-        if (signal.aborted) {
-          throw e;
+    stopped.push({ role: 'assistant', content: partial ? `${partial}\n\n${STOPPED_NOTE}` : STOPPED_NOTE });
+    throw new StoppedError(stopped, usage);
+  }
+
+  async function loop(): Promise<AgentResult> {
+    for (let round = 0; ; round++) {
+      // At the limit, one last turn without tools: the model says where it got to.
+      const final = round >= MAX_TOOL_ROUNDS;
+      if (final) {
+        wire.push({ role: 'user', content: LIMIT_NOTE });
+      }
+      const start = now();
+      let thinkingIndex = -1;
+      let thinkingEnd: number | undefined;
+      const textIndex = steps.push({ kind: 'text', text: '' }) - 1;
+      const sync = (turn: AssistantTurn) => {
+        if (turn.reasoning && thinkingIndex === -1) {
+          // Thinking goes before this round's text.
+          steps.splice(textIndex, 0, { kind: 'thinking', text: '' });
+          thinkingIndex = textIndex;
         }
-        result = { text: `Tool call failed: ${e instanceof Error ? e.message : String(e)}`, isError: true };
-      }
-      steps[stepIndex] = {
-        ...step,
-        status: result.isError ? 'error' : 'done',
-        result: result.text,
-        ...(result.image ? { image: result.image } : {}),
+        const tIdx = thinkingIndex === -1 ? textIndex : textIndex + 1;
+        if (thinkingIndex !== -1) {
+          if (turn.content && thinkingEnd === undefined) {
+            thinkingEnd = now();
+          }
+          steps[thinkingIndex] = { kind: 'thinking', text: turn.reasoning, durationMs: (thinkingEnd ?? now()) - start };
+        }
+        steps[tIdx] = { kind: 'text', text: turn.content };
+        partial = turn.content;
       };
-      emit();
-      deps.afterTool?.(call.function.name, result);
-      const signature = `${call.function.name} ${call.function.arguments}`;
-      const repeats = (seenCalls.get(signature) ?? 0) + 1;
-      seenCalls.set(signature, repeats);
-      const repeatNote =
-        repeats >= REPEAT_LIMIT
-          ? `\n\nNote: you made this exact call ${repeats} times in this answer. Don't repeat it: change your approach, or answer with what you have.`
-          : '';
-      const content = truncate(result.isError ? `ERROR: ${result.text}` : result.text) + repeatNote;
-      push(
-        {
-          role: 'tool',
-          tool_call_id: call.id,
-          content: result.image && result.historyText ? result.historyText : content,
+      const turn = await deps.complete(
+        [...messages, ...wire],
+        (partial) => {
+          sync(partial);
+          emit();
         },
-        { role: 'tool', tool_call_id: call.id, content }
+        signal,
+        final ? { noTools: true } : undefined
       );
-      if (result.image && !result.isError) {
-        images.push(
-          { type: 'text', text: `Image from ${call.function.name} (call ${call.id}):` },
-          { type: 'image_url', image_url: { url: result.image } }
-        );
+      sync(turn);
+      partial = '';
+      usage = addUsage(usage, turn.usage);
+      const tIdx = thinkingIndex === -1 ? textIndex : textIndex + 1;
+      const calls = final ? [] : turn.toolCalls.filter((c) => c.function.name);
+      push({ role: 'assistant', content: turn.content, ...(calls.length ? { tool_calls: calls } : {}) });
+      if (!turn.content) {
+        steps.splice(tIdx, 1);
       }
-    }
-    if (images.length) {
-      // Tool messages can't carry images, so they follow as a user message (this run only).
-      wire.push({ role: 'user', content: images });
+      emit();
+      if (calls.length === 0) {
+        return { added, usage, ...(final ? { limitReached: true } : {}) };
+      }
+      const images: ContentPart[] = [];
+      for (const call of calls) {
+        const step: Step = {
+          kind: 'tool',
+          id: call.id,
+          name: call.function.name,
+          args: call.function.arguments,
+          status: 'running',
+        };
+        const stepIndex = steps.push(step) - 1;
+        emit();
+        let result: ToolResult;
+        try {
+          result = await deps.callTool(call.function.name, parseArguments(call.function.arguments), signal);
+        } catch (e) {
+          if (signal.aborted) {
+            throw e;
+          }
+          result = { text: `Tool call failed: ${e instanceof Error ? e.message : String(e)}`, isError: true };
+        }
+        steps[stepIndex] = {
+          ...step,
+          status: result.isError ? 'error' : 'done',
+          result: result.text,
+          ...(result.image ? { image: result.image } : {}),
+        };
+        emit();
+        deps.afterTool?.(call.function.name, result);
+        const signature = `${call.function.name} ${call.function.arguments}`;
+        const repeats = (seenCalls.get(signature) ?? 0) + 1;
+        seenCalls.set(signature, repeats);
+        const repeatNote =
+          repeats >= REPEAT_LIMIT
+            ? `\n\nNote: you made this exact call ${repeats} times in this answer. Don't repeat it: change your approach, or answer with what you have.`
+            : '';
+        const content = truncate(result.isError ? `ERROR: ${result.text}` : result.text) + repeatNote;
+        push(
+          {
+            role: 'tool',
+            tool_call_id: call.id,
+            content: result.image && result.historyText ? result.historyText : content,
+          },
+          { role: 'tool', tool_call_id: call.id, content }
+        );
+        if (result.image && !result.isError) {
+          images.push(
+            { type: 'text', text: `Image from ${call.function.name} (call ${call.id}):` },
+            { type: 'image_url', image_url: { url: result.image } }
+          );
+        }
+      }
+      if (images.length) {
+        // Tool messages can't carry images, so they follow as a user message (this run only).
+        wire.push({ role: 'user', content: images });
+      }
     }
   }
 }

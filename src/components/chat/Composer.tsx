@@ -55,7 +55,12 @@ function Picker({
   onChange,
   label,
   disabled,
+  shrink = 1,
+  iconOnlyWhenNarrow,
 }: {
+  shrink?: number;
+  /** In a narrow composer show only the icon (the tooltip names the value). */
+  iconOnlyWhenNarrow?: boolean;
   icon: IconName;
   options: Option[];
   value?: string;
@@ -70,15 +75,23 @@ function Picker({
   }
   const menu = (
     <Menu>
-      {options.map((o) => (
-        <Menu.Item
-          key={o.value}
-          label={o.label}
-          description={o.description}
-          icon={o.value === current.value ? 'check' : undefined}
-          onClick={() => onChange(o.value)}
-        />
-      ))}
+      {options.map((o) => {
+        const selected = o.value === current.value;
+        return (
+          // Every item gets the check icon's space (invisible unless selected), so
+          // the selected label isn't pushed right of the others.
+          <Menu.Item
+            key={o.value}
+            label={o.label}
+            description={o.description}
+            icon="check"
+            iconColor={selected ? undefined : 'transparent'}
+            role="menuitemradio"
+            ariaChecked={selected}
+            onClick={() => onChange(o.value)}
+          />
+        );
+      })}
     </Menu>
   );
   return (
@@ -86,14 +99,17 @@ function Picker({
       <button
         type="button"
         className={styles.picker}
-        aria-label={label}
-        title={label}
+        style={{ flexShrink: shrink }}
+        aria-label={`${label}: ${current.label}`}
+        title={`${label}: ${current.label}`}
         disabled={disabled}
         onClick={(e) => e.stopPropagation()}
       >
         <Icon name={icon} size="sm" />
-        <span className={styles.pickerText}>{current.label}</span>
-        <Icon name="angle-down" size="sm" />
+        <span className={cx(styles.pickerText, styles.tinyHidden, iconOnlyWhenNarrow && styles.narrowHidden)}>
+          {current.label}
+        </span>
+        <Icon name="angle-down" size="sm" className={styles.tinyHidden} />
       </button>
     </Dropdown>
   );
@@ -172,6 +188,8 @@ export function Composer(props: Props) {
               <Picker
                 icon="layer-group"
                 label="Mode"
+                shrink={2}
+                iconOnlyWhenNarrow
                 options={props.modes}
                 value={props.mode}
                 onChange={props.onModeChange}
@@ -182,6 +200,7 @@ export function Composer(props: Props) {
               <Picker
                 icon="ai"
                 label="Model"
+                shrink={4}
                 options={props.models}
                 value={props.model}
                 onChange={props.onModelChange}
@@ -192,6 +211,7 @@ export function Composer(props: Props) {
               <Picker
                 icon="brain"
                 label="Reasoning effort"
+                shrink={0}
                 options={props.efforts}
                 value={props.effort}
                 onChange={props.onEffortChange}
@@ -280,7 +300,21 @@ const getStyles = (theme: GrafanaTheme2) => ({
     maxHeight: MAX_HEIGHT,
     '&::placeholder': { color: theme.colors.text.disabled },
   }),
-  toolbar: css({ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: theme.spacing(1) }),
+  toolbar: css({
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: theme.spacing(1),
+    containerType: 'inline-size',
+    containerName: 'composer-toolbar',
+  }),
+  narrowHidden: css({
+    '@container composer-toolbar (max-width: 480px)': { display: 'none' },
+  }),
+  // A phone's floating window: the pickers are icons (the value is in the tooltip).
+  tinyHidden: css({
+    '@container composer-toolbar (max-width: 300px)': { display: 'none' },
+  }),
   pickers: css({
     display: 'flex',
     flex: 1,
@@ -295,9 +329,13 @@ const getStyles = (theme: GrafanaTheme2) => ({
     alignItems: 'center',
     gap: theme.spacing(0.5),
     height: 26,
-    maxWidth: 150,
+    maxWidth: 220,
     flexShrink: 1,
-    minWidth: 0,
+    // A picker can shrink down to its icons (the text gets an ellipsis, the full
+    // value is in the tooltip); it never overflows into the next picker.
+    minWidth: 44,
+    overflow: 'hidden',
+    '& svg': { flexShrink: 0 },
     padding: theme.spacing(0, 0.5),
     borderRadius: theme.shape.radius.default,
     border: '1px solid transparent',
@@ -308,7 +346,13 @@ const getStyles = (theme: GrafanaTheme2) => ({
     '&:hover:not(:disabled)': { background: theme.colors.action.hover, color: theme.colors.text.primary },
     '&:disabled': { opacity: 0.5, cursor: 'not-allowed' },
   }),
-  pickerText: css({ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
+  pickerText: css({
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    minWidth: 0,
+    flex: '0 1 auto',
+  }),
   send: css({
     flexShrink: 0,
     display: 'flex',

@@ -7,6 +7,10 @@ import {
   durationMs,
   exploreUrl,
   mergeIntegrations,
+  neutralThresholds,
+  normalizeRuleQueries,
+  provisionedRefusal,
+  onDashboardPath,
   silenceChanges,
   ruleFormChanges,
   safeGrafanaPath,
@@ -273,5 +277,96 @@ describe('client tools', () => {
       '"queries":[{"refId":"A","datasource":{"uid":"pg","type":"grafana-postgresql-datasource"},"rawSql":"select 1"}]'
     );
     expect(url).toContain('"range":{"from":"now-24h","to":"now"}');
+  });
+
+  it('gives new stat and gauge panels a neutral threshold, keeping set ones and existing panels', () => {
+    const dash: any = {
+      panels: [
+        { id: 1, type: 'stat' },
+        { id: 2, type: 'gauge', fieldConfig: { defaults: { thresholds: { steps: [{ color: 'red', value: null }] } } } },
+        { id: 3, type: 'timeseries' },
+        { id: 4, type: 'row', panels: [{ id: 5, type: 'bargauge' }] },
+        { id: 6, type: 'stat' },
+      ],
+    };
+    neutralThresholds(dash, new Set([6]));
+    const neutral = { mode: 'absolute', steps: [{ color: 'green', value: null }] };
+    expect(dash.panels[0].fieldConfig.defaults.thresholds).toEqual(neutral);
+    expect(dash.panels[1].fieldConfig.defaults.thresholds.steps[0].color).toBe('red');
+    expect(dash.panels[2].fieldConfig).toBeUndefined();
+    expect(dash.panels[3].panels[0].fieldConfig.defaults.thresholds).toEqual(neutral);
+    expect(dash.panels[4].fieldConfig).toBeUndefined();
+  });
+
+  it('completes alert rule queries so the Grafana form accepts them', () => {
+    const q = normalizeRuleQueries([
+      { refId: 'A', datasourceUid: 'prom', relativeTimeRange: { from: 600 }, model: { expr: 'up' } },
+      { refId: 'B', model: { type: 'reduce', expression: 'A' } },
+      { datasourceUid: 'prom', relativeTimeRange: { from: '1h', to: '0' }, model: {} },
+      { refId: 'D', datasourceUid: 'prom', model: { expr: 'up' } },
+    ]);
+    expect(q[0].relativeTimeRange).toEqual({ from: 600, to: 0 });
+    expect(q[0].model.refId).toBe('A');
+    expect(q[1].datasourceUid).toBe('__expr__');
+    expect(q[1].relativeTimeRange).toBeUndefined();
+    expect(q[2].refId).toBe('C');
+    expect(q[2].relativeTimeRange).toEqual({ from: 3600, to: 0 });
+    expect(q[3].relativeTimeRange).toEqual({ from: 600, to: 0 });
+  });
+});
+
+describe('provisionedRefusal', () => {
+  it('lets things made in the UI be edited', () => {
+    expect(provisionedRefusal('Alert rule "A"', undefined, 'x')).toBeUndefined();
+    expect(provisionedRefusal('Alert rule "A"', '', 'x')).toBeUndefined();
+    expect(provisionedRefusal('Alert rule "A"', 'none', 'x')).toBeUndefined();
+  });
+
+  it('refuses provisioned things, naming the source and the alternative', () => {
+    const api = provisionedRefusal('Alert rule "A"', 'api', 'Duplicate makes a copy.');
+    expect(api).toContain('Alert rule "A" is provisioned (by the provisioning API');
+    expect(api).toContain('Duplicate makes a copy.');
+    expect(provisionedRefusal('Contact point "B"', 'file', 'x')).toContain('by a provisioning file');
+  });
+});
+
+describe('load_skill', () => {
+  const skills = [
+    {
+      id: 'plugin:qa:weather',
+      localId: 'weather',
+      title: 'Weather report',
+      description: 'd',
+      content: 'Call it with "TLV".',
+    },
+  ];
+  const load = () => buildClientTools({ skills }).find((t) => t.definition.function.name === 'load_skill')!;
+
+  it('is offered only when plugins provide skills', () => {
+    expect(buildClientTools({}).some((t) => t.definition.function.name === 'load_skill')).toBe(false);
+  });
+
+  it('returns the instructions by id or local id', async () => {
+    const signal = new AbortController().signal;
+    expect((await load().run({ id: 'plugin:qa:weather' }, signal)).text).toContain('Call it with "TLV".');
+    expect((await load().run({ id: 'weather' }, signal)).isError).toBe(false);
+    expect((await load().run({ id: 'nope' }, signal)).isError).toBe(true);
+  });
+});
+
+describe('onDashboardPath', () => {
+  it('is true only on a dashboard page', () => {
+    for (const [path, open] of [
+      ['/', false],
+      ['/alerting/list', false],
+      ['/d/abc/my-dash', true],
+      ['/dashboard/new', true],
+    ] as const) {
+      locationService.push(path);
+      expect(onDashboardPath()).toBe(open);
+    }
+    locationService.push('/d/abc/x');
+    expect(onDashboardPath('abc')).toBe(true);
+    expect(onDashboardPath('other')).toBe(false);
   });
 });

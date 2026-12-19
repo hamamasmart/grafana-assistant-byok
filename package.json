@@ -1,6 +1,6 @@
 {
   "name": "grafana-assistant-byok",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "scripts": {
     "build": "webpack -c ./.config/webpack/webpack.config.ts --env production",
     "dev": "webpack -w -c ./.config/webpack/webpack.config.ts --env development",
@@ -79,6 +79,7 @@
     "@grafana/runtime": "13.2.4",
     "@grafana/schema": "13.2.4",
     "@grafana/ui": "13.2.4",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "html-to-image": "1.11.13",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

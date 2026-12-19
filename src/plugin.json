@@ -64,6 +64,13 @@
         ],
         "title": "Grafana Assistant",
         "description": "Chat about dashboards and data"
+      },
+      {
+        "targets": [
+          "grafana/homepage/assistant/v1"
+        ],
+        "title": "Home page prompt",
+        "description": "Ask the assistant from the home page"
       }
     ],
     "addedLinks": [
@@ -80,6 +87,13 @@
         ],
         "title": "Ask Assistant",
         "description": "Ask the assistant about this panel"
+      },
+      {
+        "targets": [
+          "grafana/commandpalette/action"
+        ],
+        "title": "Open Grafana Assistant",
+        "description": "Chat about dashboards and data"
       }
     ],
     "exposedComponents": [

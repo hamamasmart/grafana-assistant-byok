@@ -5,7 +5,7 @@
 import { COMPACT_STEP, Compaction, modelHistory } from '../assistant/compaction';
 import { useSyncExternalStore } from 'react';
 import { ACTIVE_CHAT_ID_KEY } from '../constants';
-import { ChatMessage, Step, runAgent, AgentDeps } from '../assistant/agent';
+import { ChatMessage, Step, StoppedError, runAgent, AgentDeps } from '../assistant/agent';
 import { PageContext, contextForPrompt } from '../assistant/context';
 import {
   Conversation,
@@ -82,6 +82,19 @@ export interface SendEnv {
 
 type Listener = () => void;
 
+/** After a page reload the conversation that was on screen continues, if it was used this recently. */
+export const RESUME_WITHIN_MS = 6 * 3600 * 1000;
+
+function resumable(conversations: Conversation[], storage: Storage): Conversation | undefined {
+  try {
+    const id = storage.getItem(ACTIVE_CHAT_ID_KEY);
+    const c = id ? conversations.find((x) => x.id === id) : undefined;
+    return c && Date.now() - c.updatedAt < RESUME_WITHIN_MS ? c : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export class ChatStore {
   private state: ChatState;
   private listeners = new Set<Listener>();
@@ -95,7 +108,7 @@ export class ChatStore {
     const conversations = loadConversations(login, storage);
     this.state = {
       conversations,
-      current: newConversation(),
+      current: resumable(conversations, storage) ?? newConversation(),
       live: null,
       context: null,
       contextDismissed: false,
@@ -363,6 +376,7 @@ export class ChatStore {
     let usage: Conversation['exchanges'][number]['usage'];
     let error: string | undefined;
     let limitReached: boolean | undefined;
+    let stoppedMessages: ChatMessage[] | undefined;
     let compaction = base.compaction;
     try {
       // Auto-compaction: summarize older messages if the context is getting full.
@@ -420,6 +434,11 @@ export class ChatStore {
       limitReached = result.limitReached;
     } catch (e) {
       error = controller.signal.aborted ? 'Stopped.' : e instanceof Error ? e.message : String(e);
+      if (e instanceof StoppedError) {
+        // The model keeps what it did before the user stopped it.
+        stoppedMessages = e.added;
+        usage = e.usage.promptTokens || e.usage.completionTokens ? e.usage : undefined;
+      }
     }
     const exchanges = [...pending.exchanges];
     exchanges[exchanges.length - 1] = {
@@ -432,7 +451,11 @@ export class ChatStore {
     const finished: Conversation = {
       ...pending,
       updatedAt: Date.now(),
-      messages: error ? history : [...history, userMessage, ...added],
+      messages: stoppedMessages
+        ? [...history, userMessage, ...stoppedMessages]
+        : error
+          ? history
+          : [...history, userMessage, ...added],
       compaction,
       exchanges,
     };

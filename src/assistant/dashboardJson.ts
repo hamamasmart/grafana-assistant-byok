@@ -8,7 +8,6 @@
 // tags; simple variables (query, custom, constant, textbox, datasource,
 // interval). Unknown variable types are reported, not dropped silently.
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = Record<string, any>;
 
 export interface ConvertResult {
